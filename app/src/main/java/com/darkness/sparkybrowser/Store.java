@@ -18,7 +18,7 @@ final class Store {
     private final SharedPreferences p;
     Store(Context c) {
         p = c.getSharedPreferences("sparky", Context.MODE_PRIVATE);
-        if (browsers().length() == 0) save("browsers", new JSONArray().put(newBrowser("main", "Ana Tarayıcı", "⚡", 0xFFFFB020)));
+        if (browsers().length() == 0) save("browsers", new JSONArray().put(newBrowser("main", "Sparky", "⚡", Theme.ACCENT)));
     }
     static JSONObject newBrowser(String id, String name, String avatar, int color) {
         return obj("id", id, "name", name, "avatar", avatar, "color", color);
@@ -59,12 +59,15 @@ final class Store {
         JSONArray a = browsers(), out = new JSONArray();
         for (int i = 0; i < a.length(); i++) if (!id.equals(a.optJSONObject(i).optString("id"))) out.put(a.opt(i));
         save("browsers", out);
-        p.edit().remove("bm_" + id).remove("hist_" + id).remove("tabs_" + id).apply();
+        SharedPreferences.Editor e = p.edit();
+        for (String k : new String[]{"bm_", "hist_", "tabs_", "dial_", "dl_", "off_", "closed_"}) e.remove(k + id);
+        e.apply();
     }
+    boolean has(String k) { return p.contains(k); }
     boolean flag(String k, boolean def) { return p.getBoolean(k, def); }
-    void flag(String k, boolean v, boolean unused) { p.edit().putBoolean(k, v).apply(); }
+    void setFlag(String k, boolean v) { p.edit().putBoolean(k, v).apply(); }
     String text(String k, String def) { return p.getString(k, def); }
-    void text(String k, String v, boolean unused) { p.edit().putString(k, v).apply(); }
+    void setText(String k, String v) { p.edit().putString(k, v).apply(); }
 
     static String hash(String pass, String salt) {
         try {
