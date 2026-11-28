@@ -1,5 +1,7 @@
 package com.darkness.sparkybrowser;
 
+import java.util.function.Consumer;
+import android.app.Dialog;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.DownloadManager;
@@ -37,7 +39,7 @@ abstract class BrowserActivity extends BaseActivity {
         /** Sayfanın açtığı yeni pencere; açan sayfanın alan adı. */
         boolean popup; String opener;
         /** Açılmasına henüz karar verilmemiş pencere; sekme listesine eklenmez. */
-        volatile boolean pending, asked;
+        volatile boolean pending, asked, allowAll;
         /** Bu sekmede yakalanan medya adresleri. */
         final List<Media> media = new ArrayList<>();
         /** Medya için incelenen ağ isteği sayısı. */
@@ -74,6 +76,8 @@ abstract class BrowserActivity extends BaseActivity {
     abstract void showLock();
     abstract void showPrivacy();
     abstract void showSniffer();
+    abstract void showSitePanel(Tab t);
+    abstract void showEngines();
     abstract void askDownload(Tab t, String url, String agent, String disposition, String mime, String referer);
 
     @Override protected void onCreate(Bundle state) {
@@ -178,8 +182,11 @@ abstract class BrowserActivity extends BaseActivity {
         engineBadge = bold(engineName().substring(0, 1), 22);
         engineBadge.setTextColor(Theme.ACCENT); engineBadge.setGravity(Gravity.CENTER);
         engineBadge.setContentDescription("Arama motoru");
+        engineBadge.setOnClickListener(v -> showEngines());
         top.addView(engineBadge, lp(dp(32), dp(48), 0));
         lockIcon = icon(R.drawable.i_lock, th.text); lockIcon.setPadding(dp(5), dp(13), dp(5), dp(13)); lockIcon.setVisibility(View.GONE);
+        lockIcon.setContentDescription("Site bilgisi ve izinler");
+        lockIcon.setOnClickListener(v -> showSitePanel(tab()));
         top.addView(lockIcon, lp(dp(32), dp(48), 0));
         address = new EditText(this);
         address.setHint("Web adresini arayın veya yazın");
@@ -298,6 +305,47 @@ abstract class BrowserActivity extends BaseActivity {
         trimTabs();
         refreshBar(); progress.setVisibility(View.INVISIBLE);
     }
+    private static final int REQ_SITE_PERMISSION = 61;
+    private Consumer<Boolean> permissionWaiting;
+    private boolean anyIsEnough;
+    private Dialog sitePermission(Tab t, Uri origin, List<String> kinds, String what, String[] system, boolean any, Consumer<Boolean> answer) {
+        String asker = origin.getHost(), top = hostOf(t.url);
+        if (asker == null || !"https".equals(origin.getScheme()) || !isShown(t) || locked || t.pending || isFinishing()) { answer.accept(false); return null; }
+        boolean allowed = asker.equals(top);
+        for (String k : kinds) {
+            if (sitePref(k, top).equals("block") || sitePref(k, asker).equals("block")) { answer.accept(false); return null; }
+            allowed &= sitePref(k, top).equals("allow");
+        }
+        // Gömülü başka bir adres, ana siteye verilen izni kullanamaz; her zaman sorulur.
+        if (allowed) { systemPermission(system, any, answer); return null; }
+        boolean[] chose = {false};
+        return ask().withHandle().setTitle("Site izni")
+            .setMessage(asker + " " + what + " kullanmak istiyor." + (asker.equals(top) ? "" : "\n(" + top + " sayfasına gömülü)"))
+            .setNegativeButton("Engelle", null)
+            .setPositiveButton("İzin ver", (d, w) -> { chose[0] = true; systemPermission(system, any, answer); })
+            .onClose(() -> { if (!chose[0]) answer.accept(false); })
+            .show();
+    }
+    private boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
+    private void systemPermission(String[] wanted, boolean any, Consumer<Boolean> answer) {
+        int have = 0;
+        for (String p : wanted) if (granted(p)) have++;
+        if (have == wanted.length || any && have > 0) { answer.accept(true); return; }
+        if (permissionWaiting != null) { answer.accept(false); return; }
+        permissionWaiting = answer; anyIsEnough = any;
+        requestPermissions(wanted, REQ_SITE_PERMISSION);
+    }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != REQ_SITE_PERMISSION || permissionWaiting == null) return;
+        int have = 0;
+        for (int r : results) if (r == PackageManager.PERMISSION_GRANTED) have++;
+        boolean ok = results.length > 0 && (have == results.length || anyIsEnough && have > 0);
+        Consumer<Boolean> answer = permissionWaiting;
+        permissionWaiting = null;
+        if (!ok) toast("Android izni verilmedi. Telefon ayarlarından açabilirsin.");
+        answer.accept(ok);
+    }
     private final List<Tab> held = new ArrayList<>();
     private boolean askingPopup;
     private static boolean sameSite(String a, String b) {
@@ -349,15 +397,43 @@ abstract class BrowserActivity extends BaseActivity {
         }
     }
     private static String hostOf(String url) { String h = Uri.parse(url).getHost(); return h == null ? "" : h; }
-    private boolean adsOn(String pageHost) { return store.flag("adblock", true) && !store.flag("noads_" + pageHost, false); }
+    private boolean adsOn(String pageHost) {
+        String site = sitePref("ads", pageHost);
+        return site.equals("block") || !site.equals("allow") && store.flag("adblock", true);
+    }
+
+    // ---------- Siteye özel ayarlar ----------
+    /** "" varsayılan demektir. Her tarayıcının ayarı ayrıdır. */
+    String sitePref(String name, String host) {
+        String v = store.text("site_" + myId + "_" + name + "_" + host, null);
+        if (v != null) return v;
+        // Önceki sürümün aç/kapat ayarları korunur.
+        if (name.equals("ads") && store.flag("noads_" + host, false)) return "allow";
+        if (name.equals("js") && store.flag("nojs_" + host, false)) return "block";
+        if (name.equals("cookies") && store.flag("cookie3_" + host, false)) return "allow";
+        return "";
+    }
+    void setSitePref(String name, String host, String value) { store.setText("site_" + myId + "_" + name + "_" + host, value); }
     private static WebResourceResponse nothing() {
         return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
     }
-    /** Siteye özel JavaScript ve üçüncü taraf çerez ayarı. */
-    private void siteRules(Tab t, WebView w, String url) {
-        String host = Uri.parse(url).getHost();
-        w.getSettings().setJavaScriptEnabled(t.offline == null && !store.flag("nojs_" + host, false));
-        cookies(t.incognito).setAcceptThirdPartyCookies(w, store.flag("cookie3_" + host, false));
+    /** Gezinmeden önce o siteye ait ayarları uygular. */
+    void siteRules(Tab t, WebView w, String url) {
+        String host = hostOf(url);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(t.offline == null && !sitePref("js", host).equals("block"));
+        cookies(t.incognito).setAcceptThirdPartyCookies(w, sitePref("cookies", host).equals("allow"));
+        String images = sitePref("images", host);
+        s.setLoadsImagesAutomatically(images.equals("allow") || !images.equals("block") && !store.flag("noimg", false));
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
+            String sound = sitePref("audio", host);
+            WebViewCompat.setAudioMuted(w, sound.equals("block") || !sound.equals("allow") && store.flag("mute", false));
+        }
+        String device = sitePref("device", host);
+        boolean desktop = device.equals("desktop") || device.isEmpty() && t.desktop;
+        String before = s.getUserAgentString();
+        applyAgent(w, desktop);
+        if (!s.getUserAgentString().equals(before)) s.setUseWideViewPort(true);
     }
     private void load(Tab t) {
         siteRules(t, t.web, t.url);
@@ -478,7 +554,7 @@ abstract class BrowserActivity extends BaseActivity {
                     if (t.offline != null) { if (r.hasGesture()) addTab(u, false); return true; }
                     return false;
                 }
-                if (r.hasGesture() && r.isForMainFrame()) openExternal(u);
+                if (r.hasGesture() && r.isForMainFrame()) openExternal(u, hostOf(t.url));
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -488,10 +564,11 @@ abstract class BrowserActivity extends BaseActivity {
                 if (r.isForMainFrame()) {
                     if (t.pending && isWeb(r.getUrl().toString())) {
                         boolean ad = adsOn(t.opener) && AdBlock.blockedPopup(host);
-                        if (!ad && !t.asked && sameSite(host, t.opener)) {
+                        if (t.allowAll || !ad && !t.asked && sameSite(host, t.opener)) {
                             // Sitenin kendi penceresi sormadan açılır.
                             t.pending = false;
-                            runOnUiThread(() -> showPopup(t));
+                            String target = r.getUrl().toString();
+                            runOnUiThread(() -> { if (t.web != null) { siteRules(t, t.web, target); showPopup(t); } });
                         } else {
                             // Karar verilene kadar sayfa yüklenmez.
                             String wanted = r.getUrl().toString();
@@ -524,10 +601,11 @@ abstract class BrowserActivity extends BaseActivity {
             }
             @Override public void onReceivedTitle(WebView v, String title) { t.title = title; if (isShown(t)) refreshBar(); }
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message result) {
-                if (store.flag("popups", false) || !gesture) return false;
+                String rule = sitePref("popup", hostOf(t.url));
+                if (!gesture || rule.equals("block") || !rule.equals("allow") && store.flag("popups", false)) return false;
                 Tab n = new Tab(); n.incognito = t.incognito; n.url = "about:blank"; n.title = "Yeni Sekme";
                 n.popup = true; n.opener = hostOf(t.url);
-                n.pending = true;
+                n.pending = true; n.allowAll = rule.equals("allow");
                 n.web = createWeb(n);
                 held.add(n);
                 // Hiçbir adrese gitmeyen boş pencereler temizlenir.
@@ -540,6 +618,40 @@ abstract class BrowserActivity extends BaseActivity {
                 if (held.contains(t)) { v.post(() -> discardPopup(t)); return; }
                 int i = tabs.indexOf(t); if (i >= 0) closeTab(i);
             }
+            private Dialog capturePrompt, locationPrompt;
+            private boolean[] captureDone;
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                List<String> kinds = new ArrayList<>(), resources = new ArrayList<>(), android = new ArrayList<>();
+                for (String res : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                        kinds.add("camera"); resources.add(res); android.add(Manifest.permission.CAMERA);
+                    } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                        kinds.add("mic"); resources.add(res); android.add(Manifest.permission.RECORD_AUDIO);
+                    }
+                }
+                boolean[] done = {false};
+                captureDone = done;
+                Consumer<Boolean> answer = yes -> {
+                    if (done[0]) return;
+                    done[0] = true;
+                    if (yes) request.grant(resources.toArray(new String[0])); else request.deny();
+                };
+                if (kinds.isEmpty()) { answer.accept(false); return; }
+                String what = kinds.size() > 1 ? "kamerayı ve mikrofonu" : kinds.get(0).equals("camera") ? "kamerayı" : "mikrofonu";
+                capturePrompt = sitePermission(t, request.getOrigin(), kinds, what, android.toArray(new String[0]), false, answer);
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (captureDone != null) captureDone[0] = true;
+                if (capturePrompt != null) capturePrompt.dismiss();
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                boolean[] done = {false};
+                // İzin saklanmaz; karar her seferinde site ayarından okunur.
+                Consumer<Boolean> answer = yes -> { if (!done[0]) { done[0] = true; callback.invoke(origin, yes, false); } };
+                locationPrompt = sitePermission(t, Uri.parse(origin), Collections.singletonList("location"), "konumunu",
+                    new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION}, true, answer);
+            }
+            @Override public void onGeolocationPermissionsHidePrompt() { if (locationPrompt != null) locationPrompt.dismiss(); }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
@@ -572,7 +684,11 @@ abstract class BrowserActivity extends BaseActivity {
                 return true;
             }
         });
-        w.setDownloadListener((url, agent, disposition, mime, len) -> askDownload(t, url, agent, disposition, mime, t.url));
+        w.setDownloadListener((url, agent, disposition, mime, len) -> {
+            String page = t.pending && t.opener != null ? t.opener : hostOf(t.url);
+            if (sitePref("download", page).equals("block")) { toast("Bu sitede indirme engelli"); return; }
+            askDownload(t, url, agent, disposition, mime, t.url);
+        });
         w.setOnLongClickListener(v -> {
             WebView.HitTestResult h = w.getHitTestResult();
             String link = h.getExtra();
@@ -725,8 +841,9 @@ abstract class BrowserActivity extends BaseActivity {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         fullCallback.onCustomViewHidden();
     }
-    private void openExternal(String u) {
-        if (!store.flag("external", true)) return;
+    private void openExternal(String u, String from) {
+        String rule = sitePref("open", from);
+        if (rule.equals("block") || !rule.equals("ask") && !store.flag("external", true)) return;
         try {
             Intent i = u.startsWith("intent:") ? Intent.parseUri(u, Intent.URI_INTENT_SCHEME) : new Intent(Intent.ACTION_VIEW, Uri.parse(u));
             String scheme = i.getScheme();
@@ -756,8 +873,10 @@ abstract class BrowserActivity extends BaseActivity {
     }
 
     // ---------- Gezinme ----------
-    static final String[] ENGINES = {"Google", "DuckDuckGo", "Bing", "Yandex"};
-    static final String[] ENGINE_URLS = {"https://www.google.com/search?q=", "https://duckduckgo.com/?q=", "https://www.bing.com/search?q=", "https://yandex.com.tr/search/?text="};
+    static final String[] ENGINES = {"Google", "Bing", "Yahoo", "Yandex", "Qwant", "DuckDuckGo", "Brave Search", "Startpage", "Ecosia"};
+    static final String[] ENGINE_URLS = {"https://www.google.com/search?q=", "https://www.bing.com/search?q=", "https://search.yahoo.com/search?p=",
+        "https://yandex.com.tr/search/?text=", "https://www.qwant.com/?q=", "https://duckduckgo.com/?q=", "https://search.brave.com/search?q=",
+        "https://www.startpage.com/sp/search?query=", "https://www.ecosia.org/search?q="};
     String engineName() { return ENGINES[Math.max(0, Arrays.asList(ENGINE_URLS).indexOf(store.text("engine", ENGINE_URLS[0])))]; }
     private void go(String input) {
         String s = input.trim();

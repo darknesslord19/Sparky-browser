@@ -20,6 +20,7 @@ import android.view.*;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.widget.*;
+import androidx.webkit.WebViewFeature;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -61,7 +62,7 @@ public class MainActivity extends BrowserActivity {
                     store.setFlag("adblock", !store.flag("adblock", true)); toast(store.flag("adblock", true) ? "Engelleme açık" : "Engelleme kapalı"); reload(); })));
             if (all) items.addAll(Arrays.asList(
                 tool(R.drawable.i_find, "Metin bul", true, this::findInPage),
-                tool(R.drawable.i_permission, "Site ayarları", true, () -> showSiteSettings(t)),
+                tool(R.drawable.i_permission, "Site ayarları", true, () -> showSitePanel(t)),
                 tool(R.drawable.i_print, "Yazdır", true, () -> print(t)),
                 tool(R.drawable.i_textsize, "Yazı boyutu", true, this::showTextSize),
                 tool(R.drawable.i_prank, "Düzenle ve şaka yap", t.editing, () -> editPage(t)),
@@ -175,24 +176,148 @@ public class MainActivity extends BrowserActivity {
         t.web.evaluateJavascript("document.designMode='" + (t.editing ? "on" : "off") + "'", null);
         toast(t.editing ? "Yazıya dokunup değiştir. Değişiklik yalnızca ekranında görünür." : "Düzenleme kapatıldı");
     }
-    private void showSiteSettings(Tab t) {
-        String host = Uri.parse(t.url).getHost();
+    private static final String[][] ASK = {{"", "Sor"}, {"allow", "İzin ver"}, {"block", "Engelle"}};
+
+    /** Kilit simgesiyle açılan site paneli. */
+    @Override void showSitePanel(Tab t) {
+        String host = t.url.isEmpty() ? null : Uri.parse(t.url).getHost();
         if (host == null || t.web == null || t.offline != null) { toast("Bu sayfa için ayar yok"); return; }
-        LinearLayout l = column(); l.setPadding(0, dp(8), 0, dp(18));
-        LinearLayout card = card(l);
-        siteToggle(card, "nojs_" + host, true, "JavaScript", "Bu sitede çalışsın", t);
-        siteToggle(card, "noads_" + host, true, "Reklam engelleme", "Genel engelleme açıksa bu sitede uygula", t);
-        siteToggle(card, "cookie3_" + host, false, "Üçüncü taraf çerezler", "Bu sitede izin ver", t);
-        sheet("Site ayarları", host, l);
+        boolean secure = t.url.startsWith("https://");
+        LinearLayout l = column(); l.setPadding(dp(16), dp(18), dp(16), dp(20));
+        LinearLayout head = line();
+        ImageView globe = icon(R.drawable.i_globe, th.text); globe.setPadding(dp(14), dp(14), dp(14), dp(14));
+        globe.setBackground(round(th.card, dp(18)));
+        head.addView(globe, lp(dp(54), dp(54), 0));
+        LinearLayout names = column(); names.setPadding(dp(16), 0, 0, 0);
+        names.addView(bold(host, 20));
+        names.addView(label(secure ? "Bağlantı şifreli (HTTPS)" : "Bağlantı şifreli değil", 13, th.dim));
+        head.addView(names, lp(0, -2, 1));
+        l.addView(head);
+
+        heading(l, "İzinler");
+        List<View> cards = new ArrayList<>();
+        cards.add(siteCard(t, host, R.drawable.i_camera, "KAMERA", "camera", ASK, false));
+        cards.add(siteCard(t, host, R.drawable.i_mic, "MİKROFON", "mic", ASK, false));
+        cards.add(siteCard(t, host, R.drawable.i_pin, "KONUM", "location", ASK, false));
+        cards.add(siteCard(t, host, R.drawable.i_download, "İNDİRMELER", "download",
+            new String[][]{{"", "Varsayılan"}, {"allow", "Sormadan indir"}, {"block", "Engelle"}}, false));
+        grid(l, cards);
+
+        heading(l, "Site ayarları");
+        cards = new ArrayList<>();
+        cards.add(siteCard(t, host, R.drawable.i_shield, "REKLAMLAR", "ads",
+            new String[][]{{"", "Varsayılan"}, {"block", "Engelle"}, {"allow", "İzin ver"}}, true));
+        cards.add(siteCard(t, host, R.drawable.i_image, "RESİMLER", "images",
+            new String[][]{{"", "Varsayılan"}, {"allow", "Göster"}, {"block", "Gizle"}}, true));
+        cards.add(siteCard(t, host, R.drawable.i_popup, "AÇILIR PENCERE", "popup",
+            new String[][]{{"", "Varsayılan"}, {"allow", "İzin ver"}, {"block", "Engelle"}}, false));
+        cards.add(siteCard(t, host, R.drawable.i_desktop, "CİHAZ MODU", "device",
+            new String[][]{{"", "Varsayılan"}, {"mobile", "Mobil"}, {"desktop", "Masaüstü"}}, true));
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO))
+            cards.add(siteCard(t, host, R.drawable.i_headset, "SES", "audio",
+                new String[][]{{"", "Varsayılan"}, {"allow", "Açık"}, {"block", "Sessiz"}}, false));
+        cards.add(siteCard(t, host, R.drawable.i_openwith, "UYGULAMA AÇMA", "open",
+            new String[][]{{"", "Varsayılan"}, {"ask", "Sor"}, {"block", "Engelle"}}, false));
+        cards.add(siteCard(t, host, R.drawable.i_code, "JAVASCRIPT", "js", new String[][]{{"", "Açık"}, {"block", "Kapalı"}}, true));
+        cards.add(siteCard(t, host, R.drawable.i_cookie, "3. TARAF ÇEREZ", "cookies", new String[][]{{"", "Engelli"}, {"allow", "İzin ver"}}, true));
+        grid(l, cards);
+
+        heading(l, "SSL bilgileri");
+        LinearLayout ssl = column(); ssl.setBackground(round(th.card, dp(20))); ssl.setPadding(dp(18), dp(8), dp(18), dp(14));
+        android.net.http.SslCertificate c = secure ? t.web.getCertificate() : null;
+        if (c == null) {
+            TextView none = label(secure ? "Sertifika bilgisi alınamadı. Sayfayı yenileyip tekrar dene." : "Bu bağlantıda sertifika yok.", 14, th.dim);
+            none.setPadding(0, dp(8), 0, 0); ssl.addView(none);
+        } else {
+            fact(ssl, "VEREN KURULUŞ", certificateName(c.getIssuedBy()));
+            fact(ssl, "ADINA YAYINLANAN", certificateName(c.getIssuedTo()));
+            java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, new Locale("tr"));
+            if (c.getValidNotBeforeDate() != null) fact(ssl, "BAŞLANGIÇ", format.format(c.getValidNotBeforeDate()));
+            if (c.getValidNotAfterDate() != null) fact(ssl, "SON GEÇERLİLİK", format.format(c.getValidNotAfterDate()));
+        }
+        l.addView(ssl);
+        sheet(null, null, l);
     }
-    /** inverted: anahtar "kapalı" bilgisini saklar, kutu "açık" olarak gösterilir. */
-    private void siteToggle(LinearLayout card, String key, boolean inverted, String title, String sub, Tab t) {
-        CheckBox c = new CheckBox(this); c.setClickable(false); c.setButtonTintList(ColorStateList.valueOf(th.text));
-        c.setChecked(store.flag(key, false) != inverted);
-        card.addView(item(0, title, sub, c, v -> {
-            c.setChecked(!c.isChecked()); store.setFlag(key, c.isChecked() != inverted);
-            applySettings(); t.web.reload();
-        }));
+    private static String certificateName(android.net.http.SslCertificate.DName n) {
+        if (n == null) return "—";
+        String common = n.getCName(), organisation = n.getOName();
+        if (common == null || common.isEmpty()) return organisation == null || organisation.isEmpty() ? "—" : organisation;
+        return organisation == null || organisation.isEmpty() || organisation.equals(common) ? common : organisation + " (" + common + ")";
+    }
+    private void heading(LinearLayout l, String text) {
+        TextView h = bold(text, 15); h.setPadding(dp(2), dp(22), 0, dp(10)); l.addView(h);
+    }
+    private void fact(LinearLayout l, String name, String value) {
+        TextView n = bold(name, 12); n.setPadding(0, dp(10), 0, dp(2)); l.addView(n);
+        l.addView(label(value, 14, th.dim));
+    }
+    /** Kartları ikişerli satırlara dizer. */
+    private void grid(LinearLayout l, List<View> cards) {
+        for (int i = 0; i < cards.size(); i += 2) {
+            LinearLayout row = line();
+            for (int j = 0; j < 2; j++) {
+                View v = i + j < cards.size() ? cards.get(i + j) : new View(this);
+                LinearLayout.LayoutParams p = lp(0, -1, 1);
+                p.setMargins(j == 0 ? 0 : dp(5), 0, j == 0 ? dp(5) : 0, dp(10));
+                row.addView(v, p);
+            }
+            l.addView(row);
+        }
+    }
+    private View siteCard(Tab t, String host, int image, String name, String key, String[][] options, boolean reload) {
+        LinearLayout card = line(); card.setBackground(round(th.card, dp(18))); card.setPadding(dp(13), dp(13), dp(8), dp(13));
+        card.addView(icon(image, th.text), lp(dp(22), dp(22), 0));
+        LinearLayout texts = column(); texts.setPadding(dp(11), 0, 0, 0);
+        texts.addView(bold(name, 12));
+        TextView value = label("", 13, th.dim); texts.addView(value);
+        card.addView(texts, lp(0, -2, 1));
+        Runnable show = () -> {
+            String now = sitePref(key, host), text = options[0][1];
+            for (String[] o : options) if (o[0].equals(now)) text = o[1];
+            value.setText(text); value.setTextColor(now.isEmpty() ? th.dim : Theme.ACCENT);
+        };
+        show.run();
+        card.setOnClickListener(v -> {
+            String now = sitePref(key, host);
+            String[] titles = new String[options.length];
+            for (int i = 0; i < options.length; i++) titles[i] = options[i][1] + (options[i][0].equals(now) ? "   ✓" : "");
+            ask().setTitle(name).setMessage(host).setItems(titles, (d, i) -> {
+                if (options[i][0].equals(sitePref(key, host))) return;
+                setSitePref(key, host, options[i][0]); show.run();
+                if (t.web == null) return;
+                siteRules(t, t.web, t.url);
+                // Kamera, mikrofon ve konum engellenince açık yayın da yenilemeyle kesilir.
+                if (reload || options[i][0].equals("block")) t.web.reload();
+            }).setNegativeButton("Vazgeç", null).show();
+        });
+        return card;
+    }
+
+    /** Kart görünümünde arama motoru seçimi. */
+    @Override void showEngines() {
+        LinearLayout l = column(); l.setPadding(dp(16), dp(14), dp(16), dp(10));
+        String chosen = engineName();
+        for (int i = 0; i < ENGINES.length; i++) {
+            final int n = i;
+            boolean on = ENGINES[i].equals(chosen);
+            LinearLayout card = line(); card.setPadding(dp(16), dp(14), dp(16), dp(14));
+            android.graphics.drawable.GradientDrawable background = round(th.card, dp(20));
+            if (on) background.setStroke(dp(2), Theme.ACCENT);
+            card.setBackground(background);
+            TextView letter = bold(ENGINES[i].substring(0, 1), 18); letter.setGravity(Gravity.CENTER);
+            letter.setTextColor(th.bg); letter.setBackground(round(th.text, dp(19)));
+            card.addView(letter, lp(dp(38), dp(38), 0));
+            LinearLayout texts = column(); texts.setPadding(dp(16), 0, 0, 0);
+            texts.addView(label(ENGINES[i], 17, th.text));
+            texts.addView(label(Uri.parse(ENGINE_URLS[i]).getHost(), 13, th.dim));
+            card.addView(texts, lp(0, -2, 1));
+            card.setSelected(on);
+            card.setOnClickListener(v -> {
+                store.setText("engine", ENGINE_URLS[n]); closeSheets(); refreshEngine(); toast(ENGINES[n] + " seçildi");
+            });
+            l.addView(card, margins(-1, -2, 0, 0, 0, 10));
+        }
+        sheet("Arama motoru", null, l);
     }
     private void showTextSize() {
         LinearLayout l = column(); l.setPadding(dp(18), dp(14), dp(18), dp(20));
@@ -748,9 +873,7 @@ public class MainActivity extends BrowserActivity {
             AdBlock.refresh(this, true, () -> toast(AdBlock.ruleCount() + " alan adı kuralı yüklü"));
         }));
         s = section(l, R.drawable.i_search, "Arama motoru");
-        s.addView(item(0, "Arama motoru", engineName(), null, v -> ask().setTitle("Arama motoru").setItems(ENGINES, (d, i) -> {
-            store.setText("engine", ENGINE_URLS[i]); closeSheets(); toast(ENGINES[i] + " seçildi"); refreshEngine();
-        }).show()));
+        s.addView(item(0, "Arama motoru", engineName(), null, v -> { closeSheets(); showEngines(); }));
         s = section(l, R.drawable.i_palette, "Görünüm");
         s.addView(item(0, "Tema", "Bu tarayıcıya özel", null, v -> { closeSheets(); showThemes(); }));
         s.addView(item(0, "Metin boyutu", "%" + store.text("zoom", "100"), null, v -> {
@@ -975,7 +1098,7 @@ public class MainActivity extends BrowserActivity {
             }
             toast("İndirme başladı");
         };
-        if (!store.flag("askdl", true)) start.run();
+        if (!store.flag("askdl", true) || t.url.length() > 0 && sitePref("download", String.valueOf(Uri.parse(t.url).getHost())).equals("allow")) start.run();
         else ask().setTitle("İndirilsin mi?").setMessage(name).setPositiveButton("İndir", (d, w) -> start.run()).setNegativeButton("Vazgeç", null).show();
     }
     private static String kind(String name) {
