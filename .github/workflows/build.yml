@@ -1,0 +1,28 @@
+name: APK derle
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - run: gradle --no-daemon :app:assembleRelease
+      - name: Imzala
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"
+          "$BT/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --key signing/testkey.pk8 --cert signing/testkey.x509.pem --out Sparky-browser.apk aligned.apk
+          "$BT/apksigner" verify --print-certs Sparky-browser.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Sparky-browser, path: Sparky-browser.apk }
+      - name: Surum yayinla
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "v0.1.$GITHUB_RUN_NUMBER" Sparky-browser.apk --target "$GITHUB_SHA" --title "Sparky Browser 0.1.$GITHUB_RUN_NUMBER" --notes "Test surumu"
