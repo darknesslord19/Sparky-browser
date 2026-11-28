@@ -17,6 +17,7 @@ import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.text.format.Formatter;
 import android.view.*;
+import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.widget.*;
 import org.json.JSONArray;
@@ -44,32 +45,43 @@ public class MainActivity extends BrowserActivity {
         head.setOnClickListener(v -> then(this::showBrowsers));
         body.addView(head); body.addView(divider());
 
-        body.addView(tiles(3,
-            tile(R.drawable.i_browsers, "Browser++", () -> showBrowsers()),
-            tile(R.drawable.i_incognito, "Gizli sekme", () -> addTab("", true)),
-            tile(R.drawable.i_heart, "Varsayılan yap", this::makeDefault)));
+        if (onPage()) {
+            Tab t = tab();
+            body.addView(tools(
+                tool(R.drawable.i_bookmark, "Yer imi", true, () -> addBookmark(t)),
+                tool(R.drawable.i_grid, "Hızlı arama", true, () -> { addDial(t.title, t.url); toast("Hızlı aramaya eklendi"); }),
+                tool(R.drawable.i_heart, "Ana ekrana ekle", true, () -> pinPage(t)),
+                tool(R.drawable.i_download, "Sayfayı kaydet", true, () -> savePage(t)),
+                tool(R.drawable.i_sniffer, "Sniffer", true, this::showSniffer),
+                tool(R.drawable.i_openwith, "Birlikte aç", true, () -> openWith(t.url)),
+                tool(R.drawable.i_desktop, "Masaüstü", t.desktop, () -> { t.desktop = !t.desktop; applyAgent(t.web, t.desktop); t.web.reload(); }),
+                tool(R.drawable.i_translate, "Çevir", true, () -> translate(t)),
+                tool(R.drawable.i_shield, "Reklam engelleyici", store.flag("adblock", true), () -> {
+                    store.setFlag("adblock", !store.flag("adblock", true)); toast(store.flag("adblock", true) ? "Engelleme açık" : "Engelleme kapalı"); reload(); }),
+                tool(R.drawable.i_find, "Metin bul", true, this::findInPage),
+                tool(R.drawable.i_permission, "Site ayarları", true, () -> showSiteSettings(t)),
+                tool(R.drawable.i_print, "Yazdır", true, () -> print(t)),
+                tool(R.drawable.i_textsize, "Yazı boyutu", true, this::showTextSize),
+                tool(R.drawable.i_prank, "Düzenle ve şaka yap", t.editing, () -> editPage(t)),
+                tool(R.drawable.i_share, "Paylaş", true, () -> share(t.url))));
+        } else {
+            body.addView(tiles(3,
+                tile(R.drawable.i_browsers, "Browser++", this::showBrowsers),
+                tile(R.drawable.i_incognito, "Gizli sekme", () -> addTab("", true)),
+                tile(R.drawable.i_heart, "Varsayılan yap", this::makeDefault)));
+        }
         body.addView(divider());
         body.addView(tiles(2,
             wide(R.drawable.i_history, "Geçmiş", () -> showLinks("hist_", "Geçmiş")),
             wide(R.drawable.i_bookmark, "Yer imleri", () -> showLinks("bm_", "Yer imleri")),
             wide(R.drawable.i_download, "İndirilenler", () -> showDownloads("Tüm")),
-            wide(R.drawable.i_offline, "Çevrimdışı", () -> showOffline())));
-        if (onPage()) {
-            body.addView(divider());
-            Tab t = tab();
-            body.addView(tiles(3,
-                tile(R.drawable.i_star, "Yer imi ekle", () -> addBookmark(t)),
-                tile(R.drawable.i_save, "Sayfayı kaydet", () -> savePage(t)),
-                tile(R.drawable.i_share, "Paylaş", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t.url), "Paylaş"))),
-                tile(R.drawable.i_find, "Sayfada bul", () -> findInPage()),
-                tile(R.drawable.i_desktop, t.desktop ? "Mobil site" : "Masaüstü", () -> { t.desktop = !t.desktop; applyAgent(t.web, t.desktop); t.web.reload(); }),
-                tile(R.drawable.i_plus, "Hızlı aramaya", () -> { addDial(t.title, t.url); toast("Hızlı aramaya eklendi"); })));
-        }
+            wide(R.drawable.i_offline, "Çevrimdışı", this::showOffline)));
         body.addView(divider());
         LinearLayout bar = line(); bar.setPadding(dp(8), dp(8), dp(8), dp(10));
         bar.addView(circle(R.drawable.i_settings, "Ayarlar", () -> showSettings()), lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_fire, "Hızlı yakma", () -> showBurn()), lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_palette, "Tema", () -> showThemes()), lp(0, dp(52), 1));
+        bar.addView(new View(this), lp(0, 1, 1.4f));
         View fw = circle(R.drawable.i_forward, "İleri", this::forward); fw.setAlpha(canForward() ? 1f : 0.35f);
         bar.addView(fw, lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_reload, "Yenile", this::reload), lp(0, dp(52), 1));
@@ -117,6 +129,149 @@ public class MainActivity extends BrowserActivity {
         }
         return g;
     }
+    private View tool(int res, String title, boolean on, Runnable run) {
+        LinearLayout l = column(); l.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView i = icon(res, th.text); i.setBackground(round(th.card, dp(20))); i.setPadding(dp(15), dp(15), dp(15), dp(15));
+        l.addView(i, lp(dp(56), dp(56), 0));
+        TextView t = label(title, 12, th.text); t.setGravity(Gravity.CENTER); t.setMaxLines(2); t.setMinLines(2); t.setPadding(dp(1), dp(6), dp(1), 0);
+        l.addView(t, lp(-1, -2, 0));
+        l.setAlpha(on ? 1f : 0.45f);
+        l.setContentDescription(title);
+        l.setOnClickListener(v -> then(run));
+        return l;
+    }
+    private GridLayout tools(View... views) {
+        GridLayout g = new GridLayout(this); g.setColumnCount(5); g.setPadding(dp(8), dp(14), dp(8), dp(6));
+        int w = (getResources().getDisplayMetrics().widthPixels - dp(16)) / 5;
+        for (View v : views) { GridLayout.LayoutParams p = new GridLayout.LayoutParams(); p.width = w; p.bottomMargin = dp(10); g.addView(v, p); }
+        return g;
+    }
+    private void share(String url) {
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Paylaş"));
+    }
+    private void openWith(String url) {
+        if (!isWeb(url)) { toast("Bu sayfa başka uygulamada açılamaz"); return; }
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Birlikte aç"));
+    }
+    private void translate(Tab t) {
+        if (t.offline != null) { toast("Çevrimdışı sayfa çevrilemez"); return; }
+        ask().setMessage("Sayfanın adresi Google Çeviri'ye gönderilsin mi?").setPositiveButton("Çevir", (d, w) ->
+            open("https://translate.google.com/translate?sl=auto&tl=tr&u=" + Uri.encode(t.url))).setNegativeButton("Vazgeç", null).show();
+    }
+    private void print(Tab t) {
+        android.print.PrintManager p = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+        if (p == null || t.web == null) { toast("Yazdırılamıyor"); return; }
+        picking = true;
+        p.print(t.title, t.web.createPrintDocumentAdapter(t.title), null);
+        picking = false;
+    }
+    private void editPage(Tab t) {
+        if (t.offline != null) { toast("Çevrimdışı sayfa düzenlenemez"); return; }
+        t.editing = !t.editing;
+        t.web.evaluateJavascript("document.designMode='" + (t.editing ? "on" : "off") + "'", null);
+        toast(t.editing ? "Yazıya dokunup değiştir. Değişiklik yalnızca ekranında görünür." : "Düzenleme kapatıldı");
+    }
+    private void showSiteSettings(Tab t) {
+        String host = Uri.parse(t.url).getHost();
+        if (host == null || t.web == null || t.offline != null) { toast("Bu sayfa için ayar yok"); return; }
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, dp(18));
+        LinearLayout card = card(l);
+        siteToggle(card, "nojs_" + host, true, "JavaScript", "Bu sitede çalışsın", t);
+        siteToggle(card, "noads_" + host, true, "Reklam engelleme", "Genel engelleme açıksa bu sitede uygula", t);
+        siteToggle(card, "cookie3_" + host, false, "Üçüncü taraf çerezler", "Bu sitede izin ver", t);
+        sheet("Site ayarları", host, l);
+    }
+    /** inverted: anahtar "kapalı" bilgisini saklar, kutu "açık" olarak gösterilir. */
+    private void siteToggle(LinearLayout card, String key, boolean inverted, String title, String sub, Tab t) {
+        CheckBox c = new CheckBox(this); c.setClickable(false); c.setButtonTintList(ColorStateList.valueOf(th.text));
+        c.setChecked(store.flag(key, false) != inverted);
+        card.addView(item(0, title, sub, c, v -> {
+            c.setChecked(!c.isChecked()); store.setFlag(key, c.isChecked() != inverted);
+            applySettings(); t.web.reload();
+        }));
+    }
+    private void showTextSize() {
+        LinearLayout l = column(); l.setPadding(dp(18), dp(14), dp(18), dp(20));
+        TextView value = bold("%" + store.text("zoom", "100"), 28); value.setGravity(Gravity.CENTER);
+        l.addView(value, lp(-1, -2, 0));
+        SeekBar bar = new SeekBar(this); bar.setMax(20); bar.setProgress((Integer.parseInt(store.text("zoom", "100")) - 50) / 5);
+        bar.setProgressTintList(ColorStateList.valueOf(Theme.ACCENT)); bar.setThumbTintList(ColorStateList.valueOf(Theme.ACCENT));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                String z = String.valueOf(50 + p * 5); value.setText("%" + z); store.setText("zoom", z); applySettings();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        l.addView(bar, margins(-1, -2, 0, 16, 0, 0));
+        sheet("Yazı Boyutu", null, l);
+    }
+    private void pinPage(Tab t) {
+        if (!isWeb(t.url) || t.offline != null) { toast("Bu sayfa eklenemez"); return; }
+        if (!Shortcuts.pinPage(this, myId, me, t.title, t.url)) toast("Ana ekran uygulaman simge eklemeyi desteklemiyor");
+    }
+
+    // ---------- Media Sniffer ----------
+    @Override void showSniffer() {
+        Tab t = tab();
+        LinearLayout l = column(); l.setPadding(dp(16), dp(12), dp(16), dp(18));
+        for (Media m : new ArrayList<>(t.media)) {
+            LinearLayout c = column(); c.setBackground(round(th.card, dp(22))); c.setPadding(dp(14), dp(6), dp(6), dp(14));
+            LinearLayout head = line();
+            head.addView(icon(R.drawable.i_sniffer, th.text), lp(dp(20), dp(20), 0));
+            TextView type = bold(m.type, 14); type.setPadding(dp(8), 0, dp(8), 0); head.addView(type);
+            head.addView(oneLine(String.valueOf(android.text.format.DateUtils.getRelativeTimeSpanString(m.time, System.currentTimeMillis(), 1000)), 12, th.dim), lp(0, -2, 1));
+            head.addView(iconButton(R.drawable.i_play, "Oynat", v -> play(m)), lp(dp(42), dp(44), 0));
+            head.addView(iconButton(R.drawable.i_copy, "Kopyala", v -> copy(m.url)), lp(dp(42), dp(44), 0));
+            head.addView(iconButton(R.drawable.i_share, "Paylaş", v -> share(m.url)), lp(dp(42), dp(44), 0));
+            head.addView(iconButton(R.drawable.i_download, "İndir", v -> downloadMedia(t, m)), lp(dp(42), dp(44), 0));
+            c.addView(head);
+            TextView u = label(m.url, 13, th.dim); u.setMaxLines(3); u.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            u.setPadding(0, dp(4), dp(8), 0); c.addView(u);
+            l.addView(c, margins(-1, -2, 0, 0, 0, 12));
+        }
+        if (t.media.isEmpty()) l.addView(empty("Medya bulunamadı.\nVideoyu veya sesi oynatıp yeniden aç."));
+        sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
+            iconButton(R.drawable.i_reload, "Listeyi yenile", v -> { closeSheets(); showSniffer(); }),
+            iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); refreshBar(); closeSheets(); showSniffer(); }));
+    }
+    /** Harici oynatıcıda açar. Çerezler başka uygulamaya verilmez. */
+    private void play(Media m) {
+        Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(m.url),
+            m.type.equals("M3U8") ? "application/x-mpegURL" : m.type.equals("MPD") ? "application/dash+xml"
+            : m.type.matches("MP3|M4A|AAC|OGG|FLAC") ? "audio/*" : "video/*");
+        List<String> headers = new ArrayList<>();
+        if (m.referer != null) { headers.add("Referer"); headers.add(m.referer); }
+        if (m.agent != null) { headers.add("User-Agent"); headers.add(m.agent); }
+        // MX Player ve uyumlu oynatıcılar bu ek bilgiyi okur.
+        i.putExtra("headers", headers.toArray(new String[0]));
+        try { startActivity(Intent.createChooser(i, "Oynatıcı seç")); }
+        catch (ActivityNotFoundException e) { toast("Video oynatıcı bulunamadı"); }
+    }
+    private void downloadMedia(Tab t, Media m) {
+        if (m.type.equals("MPD")) { toast("MPD (DASH) indirme henüz desteklenmiyor"); return; }
+        if (!m.type.equals("M3U8")) { askDownload(t, m.url, m.agent, null, null, m.referer); return; }
+        ask().setTitle("M3U8 indirilsin mi?").setMessage("Yalnızca şifresiz ve canlı olmayan videolar indirilebilir. İndirme hakkın olan içerikleri indir.")
+            .setPositiveButton("İndir", (d, w) -> {
+                if (!storageAllowed()) return;
+                CookieManager jar = cookies(t.incognito);
+                HlsDownload.start(this, store, myId, m.url, url -> {
+                    Map<String, String> h = new HashMap<>();
+                    String c = jar.getCookie(url);
+                    if (c != null) h.put("Cookie", c);
+                    if (m.referer != null) h.put("Referer", m.referer);
+                    if (m.agent != null) h.put("User-Agent", m.agent);
+                    return h;
+                }, !t.incognito);
+            }).setNegativeButton("Vazgeç", null).show();
+    }
+    private boolean storageAllowed() {
+        if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true;
+        requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
+        toast("İzin verdikten sonra yeniden indir");
+        return false;
+    }
+
     private void makeDefault() {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -196,9 +351,11 @@ public class MainActivity extends BrowserActivity {
         top.addView(name, lp(0, -2, 1));
         top.addView(iconButton(R.drawable.i_more, "Seçenekler", v -> guard(b, () -> showOptions(id))), lp(dp(44), dp(44), 0));
         card.addView(top); card.addView(divider());
-        int count = store.list("tabs_" + id).length();
-        TextView foot = label(active ? "● Aktif" : OPEN.containsKey(id) ? "Açık • geçmek için dokun" : count == 0 ? "Yeni Tarayıcı • açmak için dokun" : count + " sekme • açmak için dokun", 14, th.dim);
-        foot.setGravity(Gravity.CENTER); foot.setPadding(dp(8), dp(13), dp(8), dp(13));
+        int count = active ? tabs.size() : store.list("tabs_" + id).length();
+        LinearLayout foot = line(); foot.setPadding(0, dp(12), 0, dp(12));
+        foot.addView(stat(R.drawable.i_tabs, count + " sekme"), lp(0, -2, 1));
+        View mid = new View(this); mid.setBackgroundColor(th.line); foot.addView(mid, lp(dp(1), dp(22), 0));
+        foot.addView(stat(R.drawable.i_user, active ? "Aktif" : OPEN.containsKey(id) ? "Açık" : count == 0 ? "Yeni Tarayıcı" : "Geç"), lp(0, -2, 1));
         card.addView(foot);
         // Parolalı tarayıcı kendi kilit ekranını gösterir.
         card.setOnClickListener(v -> { if (!active) { closeSheets(); launch(id); } });
@@ -207,55 +364,115 @@ public class MainActivity extends BrowserActivity {
     }
     private void launch(String id) { saveTabs(); startActivity(Router.intentFor(this, id, null)); }
 
+    private View stat(int res, String text) {
+        LinearLayout l = line(); l.setGravity(Gravity.CENTER);
+        l.addView(icon(res, th.dim), margins(dp(20), dp(20), 0, 0, 10, 0));
+        l.addView(label(text, 14, th.dim));
+        return l;
+    }
+    /** İçinde satır veya alan bulunan yuvarlak köşeli kart. */
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout c = column(); c.setBackground(round(th.card, dp(22)));
+        parent.addView(c, margins(-1, -2, 16, 6, 16, 8));
+        return c;
+    }
+    private LinearLayout cardField(LinearLayout parent, int res, EditText e) {
+        LinearLayout c = card(parent); c.setOrientation(LinearLayout.HORIZONTAL); c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(16), dp(6), dp(12), dp(6));
+        c.addView(icon(res, th.text), margins(dp(22), dp(22), 0, 0, 12, 0));
+        e.setBackground(null); e.setPadding(0, dp(12), 0, dp(12));
+        c.addView(e, lp(0, -2, 1));
+        return c;
+    }
+    /** Alt tarafında İptal ve onay düğmesi olan kartlı panel. save false dönerse panel açık kalır. */
+    private Dialog formSheet(String title, String subtitle, LinearLayout body, String action, Save save, View... headActions) {
+        LinearLayout buttons = line(); buttons.setPadding(dp(16), dp(10), dp(16), dp(18));
+        Dialog[] d = new Dialog[1];
+        buttons.addView(pill("İptal", th.card, th.text, v -> d[0].dismiss()), lp(0, dp(52), 1));
+        LinearLayout.LayoutParams p = lp(0, dp(52), 1); p.setMargins(dp(12), 0, 0, 0);
+        buttons.addView(pill(action, Theme.ACCENT, Color.WHITE, v -> { if (save.run()) d[0].dismiss(); }), p);
+        body.addView(buttons);
+        d[0] = sheet(title, subtitle, body, headActions);
+        return d[0];
+    }
+
     /** Ad + ikon seçtirir; kaydedince ana ekrana simge eklemeyi önerir. */
     private void createBrowser() {
         JSONObject draft = Store.newBrowser(Store.newId(), "", Avatar.EMOJI[1], Avatar.COLORS[0]);
         EditText name = field("Tarayıcı adı", "", PLAIN);
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
-        pickAvatar(draft, name, "Yeni Tarayıcı", () -> {
+        Dialog[] open = new Dialog[1];
+        open[0] = pickAvatar(draft, name, "Yeni Tarayıcı", "Oluştur", () -> {
             String n = name.getText().toString().trim();
             if (n.isEmpty()) { toast("Geçerli bir ad yaz"); return false; }
             Store.set(draft, "name", n);
             store.putBrowser(draft);
+            open[0].dismiss();
             showBrowsers();
-            ask().setTitle(n + " hazır").setMessage("Telefon ekranına kendi adı ve ikonuyla simge eklensin mi?")
-                .setPositiveButton("Ana ekrana ekle", (d, w) -> pin(draft))
-                .setNegativeButton("Sonra", null).show();
+            offerShortcut(draft);
             return true;
         });
     }
+    private void offerShortcut(JSONObject b) {
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        LinearLayout c = card(l); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(dp(16), dp(20), dp(16), dp(18));
+        c.addView(avatar(b, 76));
+        TextView t = label("Telefon ekranına kendi adı ve ikonuyla simge eklensin mi?", 15, th.text);
+        t.setGravity(Gravity.CENTER); t.setPadding(0, dp(14), 0, 0); c.addView(t);
+        formSheet(b.optString("name") + " hazır", null, l, "Ana ekrana ekle", () -> { pin(b); return true; });
+    }
     private interface Save { boolean run(); }
-    private void pickAvatar(JSONObject draft, EditText name, String title, Save save) {
-        LinearLayout l = column(); l.setPadding(dp(18), dp(10), dp(18), dp(18));
+    private Dialog pickAvatar(JSONObject draft, EditText name, String title, String action, Save save) {
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        int width = getResources().getDisplayMetrics().widthPixels;
+
+        LinearLayout hero = card(l); hero.setGravity(Gravity.CENTER_HORIZONTAL); hero.setPadding(dp(16), dp(18), dp(16), dp(14));
         ImageView preview = new ImageView(this);
-        Runnable refresh = () -> preview.setImageBitmap(Avatar.rounded(this, draft, dp(84)));
-        refresh.run();
-        LinearLayout center = line(); center.setGravity(Gravity.CENTER); center.addView(preview, lp(dp(84), dp(84), 0));
-        l.addView(center);
-        if (name != null) l.addView(name, margins(-1, -2, 0, 10, 0, 6));
-        GridLayout g = new GridLayout(this); g.setColumnCount(6);
-        int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 6;
+        hero.addView(preview, lp(dp(84), dp(84), 0));
+        if (name != null) cardField(l, R.drawable.i_edit, name);
+
+        l.addView(label("Simge", 14, th.dim), margins(-1, -2, 24, 8, 16, 0));
+        LinearLayout emojiCard = card(l);
+        GridLayout g = new GridLayout(this); g.setColumnCount(6); g.setPadding(dp(6), dp(8), dp(6), dp(8));
+        int cell = (width - dp(44)) / 6;
+        List<TextView> emojiViews = new ArrayList<>();
+        List<View> colorViews = new ArrayList<>();
+        Runnable refresh = () -> {
+            preview.setImageBitmap(Avatar.rounded(this, draft, dp(84)));
+            boolean image = !draft.optString("image").isEmpty();
+            for (int i = 0; i < emojiViews.size(); i++) {
+                android.graphics.drawable.GradientDrawable bg = round(th.bg, dp(16));
+                if (!image && Avatar.EMOJI[i].equals(draft.optString("avatar"))) bg.setStroke(dp(2), Theme.ACCENT);
+                emojiViews.get(i).setBackground(bg);
+            }
+            for (int i = 0; i < colorViews.size(); i++) {
+                android.graphics.drawable.GradientDrawable dot = round(Avatar.COLORS[i], dp(16));
+                if (!image && Avatar.COLORS[i] == draft.optInt("color")) dot.setStroke(dp(3), th.text);
+                colorViews.get(i).setBackground(dot);
+            }
+        };
         for (String e : Avatar.EMOJI) {
-            TextView t = label(e, 24, th.text); t.setGravity(Gravity.CENTER);
+            TextView t = label(e, 23, th.text); t.setGravity(Gravity.CENTER);
             t.setOnClickListener(v -> { Store.set(draft, "avatar", e); draft.remove("image"); refresh.run(); });
-            g.addView(t, new ViewGroup.LayoutParams(w, dp(48)));
+            emojiViews.add(t);
+            FrameLayout f = new FrameLayout(this); f.addView(t, new FrameLayout.LayoutParams(cell - dp(8), dp(46), Gravity.CENTER));
+            g.addView(f, new ViewGroup.LayoutParams(cell, dp(54)));
         }
-        l.addView(g);
-        LinearLayout colors = line();
+        emojiCard.addView(g);
+
+        l.addView(label("İkon rengi", 14, th.dim), margins(-1, -2, 24, 8, 16, 0));
+        LinearLayout colors = card(l); colors.setOrientation(LinearLayout.HORIZONTAL); colors.setPadding(dp(6), dp(8), dp(6), dp(8));
         for (int c : Avatar.COLORS) {
-            View dot = new View(this); dot.setBackground(round(c, dp(17))); dot.setContentDescription("İkon rengi");
+            View dot = new View(this); dot.setContentDescription("İkon rengi");
             dot.setOnClickListener(v -> { Store.set(draft, "color", c); draft.remove("image"); refresh.run(); });
-            FrameLayout f = new FrameLayout(this); f.addView(dot, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
-            colors.addView(f, lp(0, dp(48), 1));
+            colorViews.add(dot);
+            FrameLayout f = new FrameLayout(this); f.addView(dot, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
+            colors.addView(f, lp(0, dp(44), 1));
         }
-        l.addView(colors);
-        l.addView(pill("🖼  Galeriden resim seç", th.card, th.text, v -> chooseImage(file -> { Store.set(draft, "image", file); refresh.run(); })), margins(-1, -2, 0, 8, 0, 10));
-        l.addView(pill("Kaydet", Theme.ACCENT, Color.WHITE, v -> {
-            Dialog d = (Dialog) v.getTag();
-            if (save.run()) d.dismiss();
-        }));
-        View saveButton = l.getChildAt(l.getChildCount() - 1);
-        saveButton.setTag(sheet(title, null, l));
+        card(l).addView(item(R.drawable.i_image, "Galeriden resim seç", "Kendi ikonunu kullan", null,
+            v -> chooseImage(file -> { Store.set(draft, "image", file); refresh.run(); })));
+        refresh.run();
+        return formSheet(title, null, l, action, save);
     }
     private void chooseImage(Consumer<String> done) {
         imagePicked = done; picking = true;
@@ -294,7 +511,7 @@ public class MainActivity extends BrowserActivity {
         l.addView(item(R.drawable.i_user, "Avatarı değiştir", null, null, v -> {
             closeSheets();
             JSONObject draft = store.browser(id);
-            pickAvatar(draft, null, "Avatarı değiştir", () -> { store.putBrowser(draft); changed(draft); showBrowsers(); return true; });
+            pickAvatar(draft, null, "Avatarı değiştir", "Kaydet", () -> { store.putBrowser(draft); changed(draft); showBrowsers(); return true; });
         }));
         l.addView(item(R.drawable.i_layers, "Kısayol oluştur", null, null, v -> { closeSheets(); pin(store.browser(id)); }));
         l.addView(item(R.drawable.i_key, b.has("pass") ? "Parolayı değiştir" : "Parolayı ayarla", null, null, v -> { closeSheets(); setPassword(id); }));
@@ -315,11 +532,17 @@ public class MainActivity extends BrowserActivity {
     private void rename(String id) {
         JSONObject b = store.browser(id);
         EditText e = field("Yeni ad", b.optString("name"), PLAIN);
-        ask().setTitle("Yeniden adlandır").setView(form(e)).setPositiveButton("Kaydet", (d, w) -> {
+        e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        closeSheets();
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        cardField(l, R.drawable.i_edit, e);
+        formSheet("Yeniden adlandır", null, l, "Kaydet", () -> {
             String n = e.getText().toString().trim();
-            if (n.isEmpty()) { toast("Geçerli bir ad yaz"); return; }
-            JSONObject x = store.browser(id); Store.set(x, "name", n); store.putBrowser(x); changed(x); showBrowsers();
-        }).setNegativeButton("Vazgeç", null).show();
+            if (n.isEmpty()) { toast("Geçerli bir ad yaz"); return false; }
+            JSONObject x = store.browser(id); Store.set(x, "name", n); store.putBrowser(x); changed(x);
+            closeSheets(); showBrowsers();
+            return true;
+        }, avatar(b, 44));
     }
     private void remove(String id) {
         BrowserActivity open = OPEN.get(id);
@@ -335,20 +558,26 @@ public class MainActivity extends BrowserActivity {
     private void setPassword(String id) {
         EditText a = field("Yeni parola (en az 4 karakter)", "", SECRET), c = field("Parolayı tekrar yaz", "", SECRET);
         EditText hint = field("İpucu (isteğe bağlı)", "", PLAIN);
-        ask().setTitle("Parola").setView(form(a, c, hint)).setPositiveButton("Kaydet", (d, w) -> {
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        cardField(l, R.drawable.i_key, a); cardField(l, R.drawable.i_lock, c); cardField(l, R.drawable.i_edit, hint);
+        formSheet("Parola", null, l, "Kaydet", () -> {
             String p = a.getText().toString();
-            if (p.length() < 4 || !p.equals(c.getText().toString())) { toast("Parolalar kısa veya aynı değil"); return; }
+            if (p.length() < 4 || !p.equals(c.getText().toString())) { toast("Parolalar kısa veya aynı değil"); return false; }
             JSONObject b = store.browser(id);
             Store.setPass(b, p, hint.getText().toString().trim()); store.putBrowser(b); changed(b); toast("Parola kaydedildi");
-        }).setNegativeButton("Vazgeç", null).show();
+            return true;
+        });
     }
     private void guard(JSONObject b, Runnable ok) {
         if (!b.has("pass")) { ok.run(); return; }
         EditText e = field("Parola", "", SECRET);
         String hint = b.optString("hint");
-        ask().setTitle("🔒 " + b.optString("name")).setMessage(hint.isEmpty() ? null : "İpucu: " + hint).setView(form(e))
-            .setPositiveButton("Aç", (d, w) -> { if (Store.checkPass(b, e.getText().toString())) ok.run(); else toast("Yanlış parola"); })
-            .setNegativeButton("Vazgeç", null).show();
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        cardField(l, R.drawable.i_lock, e);
+        formSheet(b.optString("name"), hint.isEmpty() ? null : "İpucu: " + hint, l, "Aç", () -> {
+            if (!Store.checkPass(b, e.getText().toString())) { toast("Yanlış parola"); return false; }
+            ok.run(); return true;
+        }, avatar(b, 44));
     }
     @Override void showLock() {
         if (lockDialog != null && lockDialog.isShowing()) return;
@@ -461,33 +690,47 @@ public class MainActivity extends BrowserActivity {
         GridLayout g = new GridLayout(this); g.setColumnCount(5); g.setPadding(dp(12), dp(14), dp(12), dp(20));
         int w = (getResources().getDisplayMetrics().widthPixels - dp(24)) / 5;
         String[] names = {"Varsayılan", "Işık", "Karanlık", "Şanslı", "Özel"};
-        String[] marks = {"📱", "☀️", "🌙", "🎲", "🎨"};
+        int[] marks = {R.drawable.i_phone, R.drawable.i_sun, R.drawable.i_moon, R.drawable.i_slot, R.drawable.i_bucket};
+        String selected = me.optString("theme", "system");
+        String[] values = {"system", "light", "dark"};
         for (int i = 0; i < names.length; i++) {
             final int n = i;
-            g.addView(swatch(th.card, marks[i], names[i], v -> {
-                if (n < 3) setThemeValue(new String[]{"system", "light", "dark"}[n]);
+            boolean on = i < 3 && values[i].equals(selected);
+            g.addView(swatch(th.card, marks[i], names[i], on, v -> {
+                if (n < 3) setThemeValue(values[n]);
                 else if (n == 3) setThemeValue(String.format("#%06X", new Random().nextInt(0x1000000)));
-                else {
-                    EditText e = field("#RRGGBB", "#", PLAIN);
-                    ask().setTitle("Özel renk").setView(form(e)).setPositiveButton("Uygula", (d, x) -> {
-                        String s = e.getText().toString().trim();
-                        if (s.matches("#[0-9a-fA-F]{6}")) setThemeValue(s); else toast("Örnek: #214F12");
-                    }).setNegativeButton("Vazgeç", null).show();
-                }
+                else customColor();
             }), new ViewGroup.LayoutParams(w, -2));
         }
         for (int c : Theme.PRESETS) {
             String hex = String.format("#%06X", c & 0xFFFFFF);
-            g.addView(swatch(c, "", hex, v -> setThemeValue(hex)), new ViewGroup.LayoutParams(w, -2));
+            g.addView(swatch(c, 0, hex, hex.equalsIgnoreCase(selected), v -> setThemeValue(hex)), new ViewGroup.LayoutParams(w, -2));
         }
-        sheet("Tema Seç", me.optString("name"), g);
+        sheet("Tema Seç", me.optString("name"), g, iconButton(R.drawable.i_trash, "Temayı sıfırla", v -> setThemeValue("system")));
     }
-    private View swatch(int color, String mark, String name, View.OnClickListener click) {
+    private void customColor() {
+        EditText e = field("#RRGGBB", "#", PLAIN);
+        LinearLayout l = column(); l.setPadding(0, dp(8), 0, 0);
+        cardField(l, R.drawable.i_bucket, e);
+        formSheet("Özel renk", "Örnek: #214F12", l, "Uygula", () -> {
+            String s = e.getText().toString().trim();
+            if (!s.matches("#[0-9a-fA-F]{6}")) { toast("Örnek: #214F12"); return false; }
+            setThemeValue(s); return true;
+        });
+    }
+    private View swatch(int color, int mark, String name, boolean selected, View.OnClickListener click) {
         LinearLayout l = column(); l.setGravity(Gravity.CENTER_HORIZONTAL); l.setPadding(0, 0, 0, dp(14));
-        TextView t = label(mark, 22, th.text); t.setGravity(Gravity.CENTER); t.setBackground(round(color, dp(20)));
-        l.addView(t, lp(dp(56), dp(62), 0));
+        ImageView i = new ImageView(this);
+        if (mark != 0) { i.setImageResource(mark); i.setImageTintList(ColorStateList.valueOf(th.text)); }
+        else if (selected) { i.setImageResource(R.drawable.i_permission); i.setImageTintList(ColorStateList.valueOf(Color.luminance(color) < 0.35f ? Color.WHITE : Color.BLACK)); }
+        i.setPadding(dp(15), dp(18), dp(15), dp(18));
+        android.graphics.drawable.GradientDrawable bg = round(color, dp(20));
+        bg.setStroke(dp(selected ? 2 : 1), selected ? th.text : th.line);
+        i.setBackground(bg);
+        l.addView(i, lp(dp(56), dp(62), 0));
         TextView n = label(name, 11, th.dim); n.setGravity(Gravity.CENTER); n.setPadding(0, dp(6), 0, 0);
         l.addView(n);
+        l.setContentDescription(name);
         l.setOnClickListener(click);
         return l;
     }
@@ -589,18 +832,16 @@ public class MainActivity extends BrowserActivity {
     }
 
     // ---------- İndirmeler ----------
-    @Override void askDownload(Tab t, String url, String agent, String disposition, String mime) {
+    @Override void askDownload(Tab t, String url, String agent, String disposition, String mime, String referer) {
         if (!isWeb(url)) { toast("Bu indirme türü henüz desteklenmiyor"); return; }
         String name = URLUtil.guessFileName(url, disposition, mime);
         Runnable start = () -> {
-            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
-                toast("İzin verdikten sonra yeniden indir"); return;
-            }
+            if (!storageAllowed()) return;
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             String c = cookies(t.incognito).getCookie(url);
             if (c != null) r.addRequestHeader("Cookie", c);
             if (agent != null) r.addRequestHeader("User-Agent", agent);
+            if (referer != null) r.addRequestHeader("Referer", referer);
             if (mime != null) r.setMimeType(mime);
             r.setTitle(name);
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
@@ -620,7 +861,7 @@ public class MainActivity extends BrowserActivity {
         String n = name.toLowerCase(Locale.ROOT);
         if (n.matches(".*\\.(mp3|m4a|wav|ogg|flac|aac)$")) return "Ses";
         if (n.matches(".*\\.(jpg|jpeg|png|gif|webp|svg)$")) return "Resim";
-        if (n.matches(".*\\.(mp4|mkv|webm|avi|mov)$")) return "Video";
+        if (n.matches(".*\\.(mp4|mkv|webm|avi|mov|ts)$")) return "Video";
         if (n.endsWith(".apk")) return "Uygulama";
         return "Diğer";
     }
@@ -639,7 +880,10 @@ public class MainActivity extends BrowserActivity {
             JSONObject o = a.optJSONObject(i); final int n = i; long id = o.optLong("id");
             if (!filter.equals("Tüm") && !filter.equals(kind(o.optString("name")))) continue;
             String state = "Dosya bulunamadı";
-            try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(id))) {
+            if (o.optBoolean("hls")) {
+                state = o.has("error") ? o.optString("error") : o.has("size") ? Formatter.formatShortFileSize(this, o.optLong("size"))
+                    : HlsDownload.ACTIVE.containsKey(id) ? HlsDownload.ACTIVE.get(id) : "Yarıda kaldı";
+            } else try (Cursor c = dm.query(new DownloadManager.Query().setFilterById(id))) {
                 if (c != null && c.moveToFirst()) {
                     int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
                     long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
@@ -650,14 +894,25 @@ public class MainActivity extends BrowserActivity {
             shown++;
             l.addView(item(R.drawable.i_file, o.optString("name"), state + " • " + o.optString("host"),
                 iconButton(R.drawable.i_trash, "Sil", v -> ask().setMessage("İndirilen dosya da silinsin mi?")
-                    .setPositiveButton("Dosyayı sil", (d, w) -> { dm.remove(id); JSONArray cur = store.list(key); cur.remove(n); store.save(key, cur); closeSheets(); showDownloads(filter); })
+                    .setPositiveButton("Dosyayı sil", (d, w) -> {
+                        if (HlsDownload.ACTIVE.containsKey(id)) { toast("İndirme bitince silebilirsin"); return; }
+                        if (!o.optBoolean("hls")) dm.remove(id);
+                        else if (!o.optString("uri").isEmpty()) getContentResolver().delete(Uri.parse(o.optString("uri")), null, null);
+                        else if (o.has("size")) new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), o.optString("name")).delete();
+                        JSONArray cur = store.list(key); cur.remove(n); store.save(key, cur); closeSheets(); showDownloads(filter); })
                     .setNegativeButton("Vazgeç", null).show()),
-                v -> openDownload(dm, id)));
+                v -> { if (o.optBoolean("hls")) openHls(o); else openDownload(dm, id); }));
         }
         if (shown == 0) l.addView(empty("İndirdiğin dosyalar burada görünür"));
         sheet("İndirilenler", null, l, iconButton(R.drawable.i_file, "Sistem indirmeleri", v -> {
             try { startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)); } catch (ActivityNotFoundException e) { toast("Açılamadı"); }
         }));
+    }
+    private void openHls(JSONObject o) {
+        if (o.optString("uri").isEmpty()) { toast(o.has("size") ? "Dosya İndirilenler klasöründe" : "Dosya hazır değil"); return; }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(o.optString("uri")), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (ActivityNotFoundException | SecurityException e) { toast("Bu dosyayı açacak uygulama yok"); }
     }
     private void openDownload(DownloadManager dm, long id) {
         Uri u = dm.getUriForDownloadedFile(id);

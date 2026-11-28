@@ -31,7 +31,13 @@ abstract class BrowserActivity extends BaseActivity {
     static final Map<String, BrowserActivity> OPEN = new HashMap<>();
 
     static final class Tab {
-        WebView web; String url = "", title = "Ev", offline; boolean incognito, desktop; Bitmap thumb;
+        WebView web; String url = "", title = "Ev", offline; boolean incognito, desktop, editing; Bitmap thumb;
+        /** Bu sekmede yakalanan medya adresleri. */
+        final List<Media> media = new ArrayList<>();
+    }
+    static final class Media {
+        final String url, type, referer, agent; final long time = System.currentTimeMillis();
+        Media(String url, String type, String referer, String agent) { this.url = url; this.type = type; this.referer = referer; this.agent = agent; }
     }
 
     protected Store store;
@@ -45,6 +51,7 @@ abstract class BrowserActivity extends BaseActivity {
     private EditText address;
     private ProgressBar progress;
     private TextView engineBadge, tabCount;
+    private ImageView lockIcon, micButton, snifferButton;
     private ValueCallback<Uri[]> fileCallback;
     private View fullView;
     private WebChromeClient.CustomViewCallback fullCallback;
@@ -56,7 +63,8 @@ abstract class BrowserActivity extends BaseActivity {
     abstract void showDialMenu();
     abstract void showLock();
     abstract void showPrivacy();
-    abstract void askDownload(Tab t, String url, String agent, String disposition, String mime);
+    abstract void showSniffer();
+    abstract void askDownload(Tab t, String url, String agent, String disposition, String mime, String referer);
 
     @Override protected void onCreate(Bundle state) {
         store = new Store(this);
@@ -144,6 +152,8 @@ abstract class BrowserActivity extends BaseActivity {
         engineBadge.setTextColor(Theme.ACCENT); engineBadge.setGravity(Gravity.CENTER);
         engineBadge.setContentDescription("Arama motoru");
         top.addView(engineBadge, lp(dp(32), dp(48), 0));
+        lockIcon = icon(R.drawable.i_lock, th.text); lockIcon.setPadding(dp(5), dp(13), dp(5), dp(13)); lockIcon.setVisibility(View.GONE);
+        top.addView(lockIcon, lp(dp(32), dp(48), 0));
         address = new EditText(this);
         address.setHint("Web adresini arayın veya yazın");
         address.setHintTextColor(th.dim); address.setTextColor(th.text); address.setTextSize(16);
@@ -151,12 +161,20 @@ abstract class BrowserActivity extends BaseActivity {
         address.setInputType(PLAIN | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setPadding(dp(8), 0, dp(4), 0);
+        address.setOnFocusChangeListener((v, focus) -> {
+            if (focus) { if (onPage()) address.setText(tab().url); address.post(address::selectAll); }
+            else refreshBar();
+        });
         address.setOnEditorActionListener((v, a, e) -> {
             if (e != null && e.getAction() != KeyEvent.ACTION_DOWN) return true;
             go(address.getText().toString()); return true;
         });
         top.addView(address, lp(0, dp(48), 1));
-        top.addView(iconButton(R.drawable.i_mic, "Sesle ara", v -> voice()), lp(dp(46), dp(46), 0));
+        micButton = iconButton(R.drawable.i_mic, "Sesle ara", v -> voice());
+        top.addView(micButton, lp(dp(46), dp(46), 0));
+        snifferButton = iconButton(R.drawable.i_sniffer, "Media Sniffer", v -> showSniffer());
+        snifferButton.setVisibility(View.GONE);
+        top.addView(snifferButton, lp(dp(46), dp(46), 0));
         top.addView(iconButton(R.drawable.i_shield, "Reklam engelleme", v -> showPrivacy()), lp(dp(46), dp(46), 0));
         page.addView(top);
         page.addView(divider());
@@ -244,9 +262,16 @@ abstract class BrowserActivity extends BaseActivity {
         if (t.url.isEmpty()) { showHome(); return; }
         if (t.web == null) { t.web = createWeb(t); load(t); }
         show(t.web); t.web.onResume();
-        address.setText(t.url); progress.setVisibility(View.INVISIBLE);
+        refreshBar(); progress.setVisibility(View.INVISIBLE);
+    }
+    /** Siteye özel JavaScript ve üçüncü taraf çerez ayarı. */
+    private void siteRules(Tab t, WebView w, String url) {
+        String host = Uri.parse(url).getHost();
+        w.getSettings().setJavaScriptEnabled(t.offline == null && !store.flag("nojs_" + host, false));
+        cookies(t.incognito).setAcceptThirdPartyCookies(w, store.flag("cookie3_" + host, false));
     }
     private void load(Tab t) {
+        siteRules(t, t.web, t.url);
         t.web.loadUrl(t.offline != null ? Uri.fromFile(new File(t.offline)).toString() : t.url);
     }
     private void remember(Tab t) {
@@ -351,10 +376,10 @@ abstract class BrowserActivity extends BaseActivity {
         s.setSupportMultipleWindows(true);
         applyAgent(w, t.desktop);
         applySettings(w);
-        cookies(t.incognito).setAcceptThirdPartyCookies(w, false);
         w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                if (r.isForMainFrame() && isWeb(u) && t.offline == null) siteRules(t, v, u);
                 if (isWeb(u)) {
                     if (t.offline != null) { if (r.hasGesture()) addTab(u, false); return true; }
                     return false;
@@ -363,11 +388,12 @@ abstract class BrowserActivity extends BaseActivity {
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (!r.isForMainFrame() && store.flag("adblock", true) && AdBlock.blocked(r.getUrl().getHost()))
+                sniff(t, r.getUrl().toString(), r.getRequestHeaders());
+                if (!r.isForMainFrame() && store.flag("adblock", true) && !store.flag("noads_" + Uri.parse(t.url).getHost(), false) && AdBlock.blocked(r.getUrl().getHost()))
                     return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
             }
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { update(t, url); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) { t.editing = false; update(t, url); }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { update(t, url); }
             @Override public void onPageFinished(WebView v, String url) {
                 if (store.flag("zoomalways", false) && t.offline == null)
@@ -384,7 +410,7 @@ abstract class BrowserActivity extends BaseActivity {
                 if (!isShown(t)) return;
                 progress.setProgress(p); progress.setVisibility(p < 100 ? View.VISIBLE : View.INVISIBLE);
             }
-            @Override public void onReceivedTitle(WebView v, String title) { t.title = title; }
+            @Override public void onReceivedTitle(WebView v, String title) { t.title = title; if (isShown(t)) refreshBar(); }
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message result) {
                 if (store.flag("popups", false) || !gesture) return false;
                 Tab n = new Tab(); n.incognito = t.incognito; n.url = "about:blank"; n.title = "Yeni Sekme";
@@ -413,14 +439,14 @@ abstract class BrowserActivity extends BaseActivity {
             }
             @Override public void onHideCustomView() { exitFull(); }
         });
-        w.setDownloadListener((url, agent, disposition, mime, len) -> askDownload(t, url, agent, disposition, mime));
+        w.setDownloadListener((url, agent, disposition, mime, len) -> askDownload(t, url, agent, disposition, mime, t.url));
         w.setOnLongClickListener(v -> {
             WebView.HitTestResult h = w.getHitTestResult();
             String link = h.getExtra();
             if (link == null || !isWeb(link)) return false;
             ask().setTitle(link).setItems(new String[]{"Yeni sekmede aç", "Gizli sekmede aç", "Bağlantıyı kopyala", "İndir"}, (d, i) -> {
                 if (i == 2) copy(link);
-                else if (i == 3) askDownload(t, link, w.getSettings().getUserAgentString(), null, null);
+                else if (i == 3) askDownload(t, link, w.getSettings().getUserAgentString(), null, null, t.url);
                 else addTab(link, i == 1 || t.incognito);
             }).show();
             return true;
@@ -431,7 +457,41 @@ abstract class BrowserActivity extends BaseActivity {
     private void update(Tab t, String url) {
         if (!isWeb(url) || t.offline != null) return;
         t.url = url;
-        if (isShown(t) && !address.hasFocus()) address.setText(url);
+        if (isShown(t)) refreshBar();
+    }
+    /** Sayfada kilit + başlık, ana ekranda arama kutusu gösterilir. */
+    void refreshBar() {
+        if (address == null || tabs.isEmpty()) return;
+        boolean page = onPage();
+        Tab t = tab();
+        engineBadge.setVisibility(page ? View.GONE : View.VISIBLE);
+        lockIcon.setVisibility(page ? View.VISIBLE : View.GONE);
+        lockIcon.setImageResource(t.offline != null ? R.drawable.i_offline : t.url.startsWith("https://") ? R.drawable.i_lock : R.drawable.i_globe);
+        lockIcon.setContentDescription(t.url.startsWith("https://") ? "HTTPS bağlantısı" : "Şifresiz veya yerel sayfa");
+        micButton.setVisibility(page ? View.GONE : View.VISIBLE);
+        snifferButton.setVisibility(page ? View.VISIBLE : View.GONE);
+        snifferButton.setImageTintList(ColorStateList.valueOf(t.media.isEmpty() ? th.text : Theme.ACCENT));
+        if (!address.hasFocus()) address.setText(!page ? "" : t.title == null || t.title.isEmpty() || t.title.equals("Ev") ? t.url : t.title);
+    }
+    private static String mediaType(String url) {
+        String path = Uri.parse(url).getPath();
+        if (path == null) return null;
+        path = path.toLowerCase(Locale.ROOT);
+        for (String e : new String[]{"m3u8", "mpd", "mp4", "m4v", "webm", "mkv", "mov", "mp3", "m4a", "aac", "ogg", "flac"})
+            if (path.endsWith("." + e)) return e.toUpperCase(Locale.ROOT);
+        return null;
+    }
+    private void sniff(Tab t, String url, Map<String, String> headers) {
+        if (!isWeb(url)) return;
+        String type = mediaType(url);
+        if (type == null) return;
+        Media m = new Media(url, type, headers.get("Referer"), headers.get("User-Agent"));
+        runOnUiThread(() -> {
+            for (int i = 0; i < t.media.size(); i++) if (t.media.get(i).url.equals(url)) { t.media.remove(i); break; }
+            t.media.add(0, m);
+            if (t.media.size() > 60) t.media.remove(t.media.size() - 1);
+            if (isShown(t)) snifferButton.setImageTintList(ColorStateList.valueOf(Theme.ACCENT));
+        });
     }
     private boolean isShown(Tab t) { return current < tabs.size() && tabs.get(current) == t && t.web != null && t.web.getParent() != null; }
     private void applySettings(WebView w) {
@@ -443,7 +503,7 @@ abstract class BrowserActivity extends BaseActivity {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING))
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, th.dark && store.flag("forcedark", false));
     }
-    void applySettings() { for (Tab t : tabs) if (t.web != null) applySettings(t.web); }
+    void applySettings() { for (Tab t : tabs) if (t.web != null) { applySettings(t.web); siteRules(t, t.web, t.url); } }
     void applyAgent(WebView w, boolean desktop) {
         w.getSettings().setUserAgentString(desktop ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36" : null);
     }
@@ -504,7 +564,8 @@ abstract class BrowserActivity extends BaseActivity {
         if (t.offline != null && t.web != null) { detach(t.web); t.web.destroy(); t.web = null; t.offline = null; }
         t.url = url;
         if (t.web == null) t.web = createWeb(t);
-        show(t.web); t.web.onResume(); address.setText(url); t.web.loadUrl(url);
+        siteRules(t, t.web, url);
+        show(t.web); t.web.onResume(); t.web.loadUrl(url); refreshBar();
     }
     void openOffline(String path, String url, String title) {
         capture();
@@ -586,7 +647,7 @@ abstract class BrowserActivity extends BaseActivity {
         }
         sv.addView(box);
         show(sv);
-        address.setText(""); address.clearFocus(); progress.setVisibility(View.INVISIBLE);
+        address.clearFocus(); refreshBar(); progress.setVisibility(View.INVISIBLE);
     }
 
     void addHistory(String url, String title) {

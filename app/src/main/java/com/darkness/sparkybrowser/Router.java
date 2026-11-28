@@ -12,7 +12,7 @@ public class Router extends Activity {
         Store store = new Store(this);
         Uri data = getIntent().getData();
         String id = "main", link = null;
-        if (data != null && "sparky".equals(data.getScheme())) id = data.getLastPathSegment();
+        if (data != null && "sparky".equals(data.getScheme())) { id = data.getLastPathSegment(); link = getIntent().getStringExtra("link"); }
         else if (data != null && ("http".equals(data.getScheme()) || "https".equals(data.getScheme()))) {
             link = data.toString(); id = store.activeId();
         }

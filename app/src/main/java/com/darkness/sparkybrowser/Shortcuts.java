@@ -29,6 +29,17 @@ final class Shortcuts {
         Intent open = new Intent(c, Router.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("sparky://browser/" + id));
         return new ShortcutInfo.Builder(c, "browser_" + id).setShortLabel(b.optString("name")).setIcon(icon).setIntent(open).build();
     }
+    /** Açık sayfayı, ait olduğu tarayıcıda açılacak şekilde ana ekrana ekler. */
+    static boolean pinPage(Context c, String browser, JSONObject b, String title, String url) {
+        if (Build.VERSION.SDK_INT < 26) return false;
+        ShortcutManager m = c.getSystemService(ShortcutManager.class);
+        if (m == null || !m.isRequestPinShortcutSupported()) return false;
+        Intent open = new Intent(c, Router.class).setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse("sparky://browser/" + browser)).putExtra("link", url);
+        String name = title == null || title.isEmpty() ? Uri.parse(url).getHost() : title;
+        return m.requestPinShortcut(new ShortcutInfo.Builder(c, "page_" + browser + "_" + url.hashCode())
+            .setShortLabel(name).setIcon(Icon.createWithBitmap(Avatar.rounded(c, b, 192))).setIntent(open).build(), null);
+    }
     static boolean pin(Context c, JSONObject b) {
         if (Build.VERSION.SDK_INT < 26) {
             ShortcutInfo s = info(c, b);
