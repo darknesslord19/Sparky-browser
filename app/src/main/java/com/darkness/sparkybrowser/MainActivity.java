@@ -33,7 +33,8 @@ public class MainActivity extends BrowserActivity {
     private Dialog lockDialog;
 
     // ---------- Menü ----------
-    @Override void showMenu() {
+    @Override void showMenu() { showMenu(false); }
+    private void showMenu(boolean all) {
         LinearLayout body = column();
         LinearLayout head = line(); head.setPadding(dp(20), dp(18), dp(14), dp(16));
         head.addView(avatar(me, 62));
@@ -47,7 +48,7 @@ public class MainActivity extends BrowserActivity {
 
         if (onPage()) {
             Tab t = tab();
-            body.addView(tools(
+            List<View> items = new ArrayList<>(Arrays.asList(
                 tool(R.drawable.i_bookmark, "Yer imi", true, () -> addBookmark(t)),
                 tool(R.drawable.i_grid, "Hızlı arama", true, () -> { addDial(t.title, t.url); toast("Hızlı aramaya eklendi"); }),
                 tool(R.drawable.i_heart, "Ana ekrana ekle", true, () -> pinPage(t)),
@@ -57,13 +58,16 @@ public class MainActivity extends BrowserActivity {
                 tool(R.drawable.i_desktop, "Masaüstü", t.desktop, () -> { t.desktop = !t.desktop; applyAgent(t.web, t.desktop); t.web.reload(); }),
                 tool(R.drawable.i_translate, "Çevir", true, () -> translate(t)),
                 tool(R.drawable.i_shield, "Reklam engelleyici", store.flag("adblock", true), () -> {
-                    store.setFlag("adblock", !store.flag("adblock", true)); toast(store.flag("adblock", true) ? "Engelleme açık" : "Engelleme kapalı"); reload(); }),
+                    store.setFlag("adblock", !store.flag("adblock", true)); toast(store.flag("adblock", true) ? "Engelleme açık" : "Engelleme kapalı"); reload(); })));
+            if (all) items.addAll(Arrays.asList(
                 tool(R.drawable.i_find, "Metin bul", true, this::findInPage),
                 tool(R.drawable.i_permission, "Site ayarları", true, () -> showSiteSettings(t)),
                 tool(R.drawable.i_print, "Yazdır", true, () -> print(t)),
                 tool(R.drawable.i_textsize, "Yazı boyutu", true, this::showTextSize),
                 tool(R.drawable.i_prank, "Düzenle ve şaka yap", t.editing, () -> editPage(t)),
                 tool(R.drawable.i_share, "Paylaş", true, () -> share(t.url))));
+            else items.add(tool(R.drawable.i_daha, "Daha", true, () -> showMenu(true)));
+            body.addView(tools(items.toArray(new View[0])));
         } else {
             body.addView(tiles(3,
                 tile(R.drawable.i_browsers, "Browser++", this::showBrowsers),
@@ -230,7 +234,11 @@ public class MainActivity extends BrowserActivity {
             u.setPadding(0, dp(4), dp(8), 0); c.addView(u);
             l.addView(c, margins(-1, -2, 0, 0, 0, 12));
         }
-        if (t.media.isEmpty()) l.addView(empty("Medya bulunamadı.\nVideoyu veya sesi oynatıp yeniden aç."));
+        if (t.media.isEmpty()) {
+            l.addView(empty("Medya bulunamadı.\nSayfayı yenile, videoyu oynat ve yeniden aç."));
+            TextView info = label("Tanı: " + t.requests + " ağ isteği incelendi • Sayfa içi yakalama: " + (pageHookSupported() ? "açık" : "bu WebView desteklemiyor"), 12, th.dim);
+            info.setGravity(Gravity.CENTER); l.addView(info);
+        }
         sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
             iconButton(R.drawable.i_reload, "Listeyi yenile", v -> { closeSheets(); showSniffer(); }),
             iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); refreshBar(); closeSheets(); showSniffer(); }));

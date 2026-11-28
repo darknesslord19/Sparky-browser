@@ -34,6 +34,8 @@ abstract class BrowserActivity extends BaseActivity {
         WebView web; String url = "", title = "Ev", offline; boolean incognito, desktop, editing; Bitmap thumb;
         /** Bu sekmede yakalanan medya adresleri. */
         final List<Media> media = new ArrayList<>();
+        /** Medya için incelenen ağ isteği sayısı. */
+        volatile int requests;
     }
     static final class Media {
         final String url, type, referer, agent; final long time = System.currentTimeMillis();
@@ -81,6 +83,7 @@ abstract class BrowserActivity extends BaseActivity {
         purgeProfiles();
         unlockedOnce = state != null && state.getBoolean("unlocked");
         locked = me.has("pass") && !unlockedOnce;
+        hookServiceWorker();
         buildUi();
         describeTask();
         restoreTabs();
@@ -376,6 +379,7 @@ abstract class BrowserActivity extends BaseActivity {
         s.setSupportMultipleWindows(true);
         applyAgent(w, t.desktop);
         applySettings(w);
+        hookPage(t, w);
         w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
@@ -388,6 +392,7 @@ abstract class BrowserActivity extends BaseActivity {
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                t.requests++;
                 sniff(t, r.getUrl().toString(), r.getRequestHeaders());
                 if (!r.isForMainFrame() && store.flag("adblock", true) && !store.flag("noads_" + Uri.parse(t.url).getHost(), false) && AdBlock.blocked(r.getUrl().getHost()))
                     return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
@@ -477,20 +482,68 @@ abstract class BrowserActivity extends BaseActivity {
         String path = Uri.parse(url).getPath();
         if (path == null) return null;
         path = path.toLowerCase(Locale.ROOT);
+        if (path.endsWith(".ts") || path.endsWith(".m4s")) return null;
         for (String e : new String[]{"m3u8", "mpd", "mp4", "m4v", "webm", "mkv", "mov", "mp3", "m4a", "aac", "ogg", "flac"})
             if (path.endsWith("." + e)) return e.toUpperCase(Locale.ROOT);
-        return null;
+        return url.toLowerCase(Locale.ROOT).contains(".m3u8") ? "M3U8" : null;
     }
     private void sniff(Tab t, String url, Map<String, String> headers) {
         if (!isWeb(url)) return;
         String type = mediaType(url);
         if (type == null) return;
         Media m = new Media(url, type, headers.get("Referer"), headers.get("User-Agent"));
-        runOnUiThread(() -> {
-            for (int i = 0; i < t.media.size(); i++) if (t.media.get(i).url.equals(url)) { t.media.remove(i); break; }
-            t.media.add(0, m);
-            if (t.media.size() > 60) t.media.remove(t.media.size() - 1);
-            if (isShown(t)) snifferButton.setImageTintList(ColorStateList.valueOf(Theme.ACCENT));
+        runOnUiThread(() -> addMedia(t, m));
+    }
+    private void addMedia(Tab t, Media m) {
+        for (Media old : t.media) if (old.url.equals(m.url)) return;
+        t.media.add(0, m);
+        if (t.media.size() > 60) t.media.remove(t.media.size() - 1);
+        if (isShown(t)) snifferButton.setImageTintList(ColorStateList.valueOf(Theme.ACCENT));
+    }
+    private String snifferScript;
+    static boolean pageHookSupported() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+    }
+    /** İkinci yakalama yolu: tüm çerçevelerde çalışan betik. Gelen mesajlar güvenilmez veri sayılır. */
+    private void hookPage(Tab t, WebView w) {
+        if (!pageHookSupported() || t.offline != null) return;
+        if (snifferScript == null) {
+            try (java.io.InputStream in = getAssets().open("sniffer.js")) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096]; int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                snifferScript = out.toString("UTF-8");
+            } catch (java.io.IOException e) { return; }
+        }
+        Set<String> all = Collections.singleton("*");
+        WebViewCompat.addWebMessageListener(w, "sparkySniff", all, (view, message, origin, mainFrame, reply) -> {
+            String data = message.getData();
+            if (data == null || data.length() > 5000) return;
+            try {
+                JSONObject o = new JSONObject(data);
+                String url = o.optString("u"), type = o.optString("t");
+                if (!isWeb(url)) return;
+                if (!type.matches("M3U8|MPD|VIDEO|AUDIO")) type = mediaType(url);
+                if (type == null && url.toLowerCase(Locale.ROOT).contains(".m3u8")) type = "M3U8";
+                if (type == null) return;
+                String referer = isWeb(origin.toString()) ? origin.toString() + "/" : null;
+                addMedia(t, new Media(url, type, referer, view.getSettings().getUserAgentString()));
+            } catch (org.json.JSONException ignored) {}
+        });
+        WebViewCompat.addDocumentStartJavaScript(w, snifferScript, all);
+    }
+    /** Service worker istekleri WebViewClient'a gelmez; açık sekmeye yazılır. */
+    private void hookServiceWorker() {
+        android.webkit.ServiceWorkerController c = multiProfile
+            ? ProfileStore.getInstance().getOrCreateProfile(profileName(false)).getServiceWorkerController()
+            : android.webkit.ServiceWorkerController.getInstance();
+        c.setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
+                String url = r.getUrl().toString();
+                Map<String, String> headers = r.getRequestHeaders();
+                runOnUiThread(() -> { if (current < tabs.size() && !tabs.get(current).incognito) sniff(tabs.get(current), url, headers); });
+                return null;
+            }
         });
     }
     private boolean isShown(Tab t) { return current < tabs.size() && tabs.get(current) == t && t.web != null && t.web.getParent() != null; }
