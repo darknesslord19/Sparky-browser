@@ -443,6 +443,20 @@ abstract class BrowserActivity extends BaseActivity {
                 if (store.flag("landscape", false)) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             }
             @Override public void onHideCustomView() { exitFull(); }
+            @Override public boolean onJsAlert(WebView v, String url, String text, JsResult r) { return jsDialog(url, text, r, false); }
+            @Override public boolean onJsConfirm(WebView v, String url, String text, JsResult r) { return jsDialog(url, text, r, true); }
+            @Override public boolean onJsBeforeUnload(WebView v, String url, String text, JsResult r) {
+                return jsDialog(url, "Sayfadan ayrılınsın mı? Kaydedilmemiş değişiklikler kaybolabilir.", r, true);
+            }
+            @Override public boolean onJsPrompt(WebView v, String url, String text, String value, JsPromptResult r) {
+                if (isFinishing()) { r.cancel(); return true; }
+                EditText input = field("", value == null ? "" : value, PLAIN);
+                boolean[] done = {false};
+                ask().setTitle(siteName(url)).setMessage(text).setView(form(input))
+                    .setPositiveButton("Tamam", (d, i) -> { done[0] = true; r.confirm(input.getText().toString()); })
+                    .setNegativeButton("Vazgeç", null).onClose(() -> { if (!done[0]) r.cancel(); }).show();
+                return true;
+            }
         });
         w.setDownloadListener((url, agent, disposition, mime, len) -> askDownload(t, url, agent, disposition, mime, t.url));
         w.setOnLongClickListener(v -> {
@@ -457,6 +471,20 @@ abstract class BrowserActivity extends BaseActivity {
             return true;
         });
         return w;
+    }
+    private String siteName(String url) {
+        String host = url == null ? null : Uri.parse(url).getHost();
+        return host == null ? "Sayfa mesajı" : host + " diyor ki";
+    }
+    private boolean jsDialog(String url, String text, JsResult r, boolean choice) {
+        if (isFinishing()) { r.cancel(); return true; }
+        boolean[] done = {false};
+        Pop p = ask().setTitle(siteName(url)).setMessage(text)
+            .setPositiveButton("Tamam", (d, i) -> { done[0] = true; r.confirm(); })
+            .onClose(() -> { if (!done[0]) r.cancel(); });
+        if (choice) p.setNegativeButton("Vazgeç", null);
+        p.show();
+        return true;
     }
     private int oldFlags;
     private void update(Tab t, String url) {

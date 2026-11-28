@@ -2,7 +2,9 @@ package com.darkness.sparkybrowser;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.DialogInterface;
 import android.content.res.ColorStateList;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -106,7 +108,7 @@ abstract class BaseActivity extends Activity {
     }
     EditText field(String hint, String value, int type) {
         EditText e = new EditText(this); e.setHint(hint); e.setText(value); e.setInputType(type);
-        e.setTextColor(th.text); e.setHintTextColor(th.dim); return e;
+        e.setTextColor(th.text); e.setHintTextColor(th.dim); return boxed(e);
     }
     static final int PLAIN = InputType.TYPE_CLASS_TEXT;
     static final int SECRET = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
@@ -115,8 +117,101 @@ abstract class BaseActivity extends Activity {
         for (View v : views) l.addView(v);
         return l;
     }
-    android.app.AlertDialog.Builder ask() {
-        return new android.app.AlertDialog.Builder(this, th.dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+    Pop ask() { return new Pop(); }
+
+    /** Alttan kart olarak açılan onay, seçim ve giriş penceresi. */
+    final class Pop {
+        private CharSequence title, message, yes, no;
+        private View custom;
+        private String[] items;
+        private DialogInterface.OnClickListener onYes, onNo, onItem;
+        private Runnable onClose;
+        private boolean top;
+        TextView positive;
+
+        Pop setTitle(CharSequence s) { title = s; return this; }
+        Pop setMessage(CharSequence s) { message = s; return this; }
+        Pop setView(View v) { custom = v; return this; }
+        Pop setItems(String[] s, DialogInterface.OnClickListener c) { items = s; onItem = c; return this; }
+        Pop setPositiveButton(CharSequence s, DialogInterface.OnClickListener c) { yes = s; onYes = c; return this; }
+        Pop setNegativeButton(CharSequence s, DialogInterface.OnClickListener c) { no = s; onNo = c; return this; }
+        Pop onClose(Runnable r) { onClose = r; return this; }
+        Pop atTop() { top = true; return this; }
+
+        private TextView action(CharSequence s, boolean primary, View.OnClickListener c) {
+            TextView t = pill(s.toString(), primary ? Theme.ACCENT : th.card, primary ? Color.WHITE : th.text, c);
+            t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            GradientDrawable g = round(primary ? Theme.ACCENT : th.card, dp(24));
+            if (!primary) g.setStroke(dp(1), th.line);
+            t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), g, null));
+            return t;
+        }
+        Dialog show() {
+            Dialog d = new Dialog(BaseActivity.this, th.dark ? android.R.style.Theme_Material_Dialog_NoActionBar : android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+            LinearLayout card = column();
+            GradientDrawable bg = round(th.bg, dp(28)); bg.setStroke(dp(1), th.line);
+            card.setBackground(bg); card.setPadding(0, dp(22), 0, dp(16));
+            LinearLayout body = column();
+            if (title != null) {
+                TextView t = bold(title.toString(), 19); t.setMaxLines(3); t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setPadding(dp(22), 0, dp(22), dp(8)); body.addView(t);
+            }
+            if (message != null) {
+                TextView m = label(message.toString(), title == null ? 17 : 15, title == null ? th.text : th.dim);
+                m.setLineSpacing(dp(3), 1); m.setPadding(dp(22), 0, dp(22), dp(6)); body.addView(m);
+            }
+            if (custom != null) body.addView(custom);
+            if (items != null) for (int n = 0; n < items.length; n++) {
+                final int index = n;
+                TextView row = label(items[n], 16, th.text);
+                row.setPadding(dp(18), dp(14), dp(18), dp(14));
+                row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(th.card, dp(18)), null));
+                row.setOnClickListener(v -> { if (onItem != null) onItem.onClick(d, index); d.dismiss(); });
+                body.addView(row, margins(-1, -2, 14, 4, 14, 4));
+            }
+            ScrollView sv = new ScrollView(BaseActivity.this); sv.addView(body);
+            card.addView(sv, lp(-1, -2, 0));
+            LinearLayout buttons = line(); buttons.setPadding(dp(16), dp(14), dp(16), 0);
+            if (no != null) buttons.addView(action(no, false, v -> { if (onNo != null) onNo.onClick(d, -2); d.dismiss(); }), margins(0, -2, 0, 0, 0, 0));
+            if (yes != null) {
+                positive = action(yes, true, v -> { if (onYes != null) onYes.onClick(d, -1); d.dismiss(); });
+                buttons.addView(positive, margins(0, -2, no != null ? 10 : 0, 0, 0, 0));
+            }
+            for (int n = 0; n < buttons.getChildCount(); n++) {
+                LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) buttons.getChildAt(n).getLayoutParams(); p.width = 0; p.weight = 1;
+            }
+            if (buttons.getChildCount() > 0) card.addView(buttons);
+            FrameLayout frame = new FrameLayout(BaseActivity.this);
+            frame.setPadding(dp(12), dp(12), dp(12), dp(12)); frame.addView(card);
+            // Uzun içerikte düğmeler görünür kalsın diye yalnızca orta bölüm kaydırılır.
+            sv.setLayoutParams(lp(-1, 0, 1));
+            int width = getResources().getDisplayMetrics().widthPixels, max = (int) (getResources().getDisplayMetrics().heightPixels * 0.8f);
+            frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            sv.measure(View.MeasureSpec.makeMeasureSpec(width - dp(24), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int natural = sv.getMeasuredHeight();
+            sv.setLayoutParams(lp(-1, -2, 0));
+            frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            boolean tall = frame.getMeasuredHeight() > max;
+            if (tall) sv.setLayoutParams(lp(-1, Math.max(dp(80), natural - (frame.getMeasuredHeight() - max)), 0));
+            d.setContentView(frame);
+            Window w = d.getWindow();
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.getDecorView().setPadding(0, 0, 0, 0);
+            w.setGravity(top ? Gravity.TOP : Gravity.BOTTOM);
+            w.setLayout(-1, -2);
+            w.setDimAmount(0.5f);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            d.setOnDismissListener(x -> { if (onClose != null) onClose.run(); });
+            d.show();
+            return d;
+        }
+    }
+
+    /** Giriş kutuları da kart görünümünde olsun. */
+    EditText boxed(EditText e) {
+        e.setBackground(round(th.card, dp(16))); e.setPadding(dp(16), dp(13), dp(16), dp(13));
+        e.setLayoutParams(margins(-1, -2, 0, 5, 0, 5));
+        return e;
     }
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 }

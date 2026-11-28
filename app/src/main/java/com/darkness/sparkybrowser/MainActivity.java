@@ -936,14 +936,13 @@ public class MainActivity extends BrowserActivity {
     private void findInPage() {
         android.webkit.WebView w = tab().web;
         EditText e = field("Aranacak yazı", "", PLAIN);
-        android.app.AlertDialog d = ask().setTitle("Sayfada bul").setView(form(e)).setPositiveButton("Sonraki", null).setNegativeButton("Kapat", null).create();
-        d.setOnDismissListener(x -> w.clearMatches());
-        d.show();
+        Pop p = ask().setTitle("Sayfada bul").setView(form(e)).setPositiveButton("Sonraki", null).setNegativeButton("Kapat", null)
+            .atTop().onClose(w::clearMatches);
+        p.show();
         final String[] last = {""};
-        d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        p.positive.setOnClickListener(v -> {
             String q = e.getText().toString();
             if (q.equals(last[0])) w.findNext(true); else { last[0] = q; w.findAllAsync(q); }
         });
-        d.getWindow().setGravity(Gravity.TOP);
     }
 }
