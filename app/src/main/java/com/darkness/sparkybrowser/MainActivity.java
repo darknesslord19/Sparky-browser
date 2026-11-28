@@ -344,7 +344,7 @@ public class MainActivity extends BrowserActivity {
         picking = true;
         startActivityForResult(new Intent(this, PlayerActivity.class)
             .putExtra("url", m.url).putExtra("type", m.type).putExtra("referer", m.referer).putExtra("agent", m.agent)
-            .putExtra("browser", myId).putExtra("incognito", t.incognito).putExtra("locked", me.has("pass")), REQ_PLAYER);
+            .putExtra("title", t.title).putExtra("browser", myId).putExtra("incognito", t.incognito).putExtra("locked", me.has("pass")), REQ_PLAYER);
     }
     /** Harici oynatıcıda açar. Çerezler başka uygulamaya verilmez. */
     private void play(Media m) {
