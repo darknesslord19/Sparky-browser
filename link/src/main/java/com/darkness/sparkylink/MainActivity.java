@@ -193,8 +193,8 @@ public class MainActivity extends Activity {
         LinearLayout l = column(); l.setGravity(Gravity.CENTER_HORIZONTAL);
         ImageView i = icon(res, DIM); i.setPadding(dp(20), dp(4), dp(20), dp(4));
         l.addView(i, size(dp(64), dp(30), 0));
-        TextView t = bold(name, 12, DIM); t.setPadding(0, dp(3), 0, 0);
-        l.addView(t);
+        TextView t = bold(name, 12, DIM); t.setPadding(0, dp(3), 0, 0); t.setGravity(Gravity.CENTER);
+        l.addView(t, size(-1, -2, 0));
         l.setFocusable(true); l.setContentDescription(name);
         l.setOnClickListener(v -> { remote = isRemote; render(); if (isRemote) press(null); });
         return l;

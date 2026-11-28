@@ -287,11 +287,11 @@ public class MainActivity extends Activity implements Server.App {
         holder.removeAllViews();
         holder.setBackgroundColor(Ui.BG);
         LinearLayout l = column(); l.setGravity(Gravity.CENTER_HORIZONTAL); l.setPadding(dp(40), 0, dp(40), 0);
-        l.addView(logo(26));
+        l.addView(logo(26), new LinearLayout.LayoutParams(-2, -2));
         TextView what = Ui.text(this, "Telefonda Sparky Link uygulamasını aç, \"" + name() + "\" adlı TV'yi seç ve bu kodu yaz", 17, Ui.DIM);
         what.setGravity(Gravity.CENTER); what.setPadding(0, dp(22), 0, dp(6));
         l.addView(what);
-        codeView = Ui.bold(this, "", 62); codeView.setLetterSpacing(0.12f); l.addView(codeView);
+        codeView = Ui.bold(this, "", 62); codeView.setLetterSpacing(0.12f); l.addView(codeView, new LinearLayout.LayoutParams(-2, -2));
         addressView = Ui.text(this, "", 16, Ui.DIM); addressView.setGravity(Gravity.CENTER); addressView.setPadding(0, dp(8), 0, dp(20));
         l.addView(addressView);
         TextView skip = Ui.button(this, "Şimdilik geç", this::showHome);
