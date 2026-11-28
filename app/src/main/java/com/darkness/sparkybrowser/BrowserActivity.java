@@ -48,7 +48,9 @@ abstract class BrowserActivity extends BaseActivity {
         volatile long navigated;
     }
     static final class Media {
-        final String url, type, referer, agent; final long time = System.currentTimeMillis();
+        final String url, type, referer, agent;
+        /** Bu adresin en son istendiği an; yalnızca ana iş parçacığında güncellenir. */
+        long time = System.currentTimeMillis();
         /** M3U8 incelemesinin sonucu; yalnızca ana iş parçacığında yazılır. */
         StreamInfo info; boolean checking;
         Media(String url, String type, String referer, String agent) { this.url = url; this.type = type; this.referer = referer; this.agent = agent; }
@@ -761,7 +763,14 @@ abstract class BrowserActivity extends BaseActivity {
         runOnUiThread(() -> addMedia(t, m));
     }
     private void addMedia(Tab t, Media m) {
-        for (Media old : t.media) if (old.url.equals(m.url)) return;
+        for (int i = 0; i < t.media.size(); i++) {
+            Media old = t.media.get(i);
+            if (!old.url.equals(m.url)) continue;
+            // Yeniden istenen adres (tekrar oynatılan video) yeniden en yeni sayılır.
+            old.time = Math.max(old.time, m.time);
+            if (i > 0) { t.media.remove(i); t.media.add(0, old); }
+            return;
+        }
         t.media.add(0, m);
         if (t.media.size() > 60) {
             // Dolunca önce en eski tekil dosya atılır; oynatma listeleri (ana link) korunur.

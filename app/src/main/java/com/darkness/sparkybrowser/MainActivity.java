@@ -377,6 +377,27 @@ public class MainActivity extends BrowserActivity {
         if (m.info != null) return m.info.kind;
         return m.type.matches("MP3|M4A|AAC|OGG|FLAC|AUDIO") ? StreamInfo.Kind.AUDIO : StreamInfo.Kind.UNKNOWN;
     }
+    private static boolean isVariant(Tab t, Media m) {
+        for (Media other : t.media) if (other != m && other.info != null && other.info.children.containsKey(m.url)) return true;
+        return false;
+    }
+    /** Küçük sayı üstte: ana link, kısa video, alt kalite listesi, türü belirsiz, sessiz, yalnızca ses. */
+    private static int rankOf(Tab t, Media m) {
+        StreamInfo.Kind k = kindOf(t, m);
+        if (k == StreamInfo.Kind.UNKNOWN) return 3;
+        if (k == StreamInfo.Kind.VIDEO) return 4;
+        if (k == StreamInfo.Kind.AUDIO) return 5;
+        if (isVariant(t, m)) return 2;
+        boolean brief = m.info != null && !m.info.live && m.info.seconds > 0 && m.info.seconds < 90;
+        return brief ? 1 : 0;
+    }
+    /** Ana link, alt listelerinden biri istendiğinde de kullanılmış sayılır. */
+    private static long usedAt(Tab t, Media m) {
+        long time = m.time;
+        if (m.info != null)
+            for (Media other : t.media) if (m.info.children.containsKey(other.url)) time = Math.max(time, other.time);
+        return time;
+    }
     private static int heightOf(Tab t, Media m) {
         if (m.info != null && !m.info.heights.isEmpty()) return m.info.heights.first();
         for (Media other : t.media) {
@@ -402,16 +423,18 @@ public class MainActivity extends BrowserActivity {
     private void fillMedia(Tab t, LinearLayout cards) {
         cards.removeAllViews();
         List<Media> sorted = new ArrayList<>(t.media);
-        // Önce ana link; aynı türde uzun olan (kısa reklamlar altta) ve yüksek kaliteli olan üstte.
+        // Önce ana linkler; aralarında en son oynatılan üstte. Kısa reklamlar onların altında kalır.
+        Map<Media, Integer> ranks = new HashMap<>();
+        Map<Media, Long> used = new HashMap<>();
+        for (Media m : sorted) { ranks.put(m, rankOf(t, m)); used.put(m, usedAt(t, m)); }
         Collections.sort(sorted, (x, y) -> {
-            int c = kindOf(t, x).compareTo(kindOf(t, y));
-            if (c == 0) c = Integer.compare(y.info == null ? 0 : y.info.seconds, x.info == null ? 0 : x.info.seconds);
-            return c != 0 ? c : Integer.compare(heightOf(t, y), heightOf(t, x));
+            int c = Integer.compare(ranks.get(x), ranks.get(y));
+            return c != 0 ? c : Long.compare(used.get(y), used.get(x));
         });
         boolean first = true;
         for (Media m : sorted) {
             StreamInfo.Kind kind = kindOf(t, m);
-            boolean best = first && (kind == StreamInfo.Kind.MASTER || kind == StreamInfo.Kind.BOTH);
+            boolean best = first && ranks.get(m) == 0;
             first = false;
             String name = m.checking && kind == StreamInfo.Kind.UNKNOWN ? "İnceleniyor…"
                 : kind == StreamInfo.Kind.MASTER ? "Ana link" : kind == StreamInfo.Kind.BOTH ? "Video + ses"
