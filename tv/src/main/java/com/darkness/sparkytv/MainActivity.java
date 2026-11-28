@@ -194,7 +194,8 @@ public class MainActivity extends Activity implements Server.App {
             case "left": code = KeyEvent.KEYCODE_DPAD_LEFT; break;
             case "right": code = KeyEvent.KEYCODE_DPAD_RIGHT; break;
             case "ok": code = KeyEvent.KEYCODE_DPAD_CENTER; break;
-            case "back": back(); return;
+            // Telefondaki Geri tuşu uygulamayı kapatmaz; kapanırsa telefon TV'ye ulaşamaz.
+            case "back": if (screen != Screen.HOME || !categoryList.isFocused()) back(); return;
             case "menu": code = KeyEvent.KEYCODE_MENU; break;
             case "fav": code = KeyEvent.KEYCODE_BOOKMARK; break;
             case "chup": code = KeyEvent.KEYCODE_CHANNEL_UP; break;

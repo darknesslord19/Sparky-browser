@@ -69,7 +69,7 @@ final class PlayerScreen {
         // Odak boşta kalmasın diye görünmez tutucu; telefonda dokunmayı da karşılar.
         View catcher = new View(activity);
         catcher.setFocusable(true); catcher.setId(View.generateViewId());
-        catcher.setOnClickListener(v -> { if (panelKind != null) closePanel(); else showInfo(info.getVisibility() != View.VISIBLE); });
+        catcher.setOnClickListener(v -> tapped());
         root.addView(catcher, new FrameLayout.LayoutParams(-1, -1));
         spinner = new ProgressBar(activity);
         root.addView(spinner, new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER));
@@ -120,6 +120,7 @@ final class PlayerScreen {
         info.setVisibility(View.GONE); panel.setVisibility(View.GONE); problem.setVisibility(View.GONE); digitsView.setVisibility(View.GONE);
     }
 
+    private void tapped() { if (panelKind != null) closePanel(); else showInfo(info.getVisibility() != View.VISIBLE); }
     private int dp(float v) { return Ui.dp(activity, v); }
     private LinearLayout column() { LinearLayout l = new LinearLayout(activity); l.setOrientation(LinearLayout.VERTICAL); return l; }
     private TextView addButton(String name, Runnable click) {

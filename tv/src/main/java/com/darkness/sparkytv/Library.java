@@ -120,6 +120,8 @@ final class Library {
         if (error != null) return result.put("ok", false).put("error", error);
         synchronized (this) {
             List<JSONObject> all = sources();
+            for (JSONObject s : all)
+                if (!s.optString("id").equals(id) && !url.isEmpty() && s.optString("url").equals(url)) cache(s.optString("id")).delete();
             all.removeIf(s -> s.optString("id").equals(id) || !url.isEmpty() && s.optString("url").equals(url));
             all.add(source);
             saveSources(all);
@@ -194,7 +196,12 @@ final class Library {
         for (JSONObject s : sources()) {
             if (!s.optString("kind").equals("list") || s.optString("url").isEmpty()) continue;
             try {
-                if (resolve(s, "") == null && s.optString("kind").equals("list")) {
+                // "list" türüyle okunur: liste alınamazsa kayıtlı kopyaya dokunulmaz.
+                String chosen = s.optString("type");
+                s.put("type", "list");
+                String error = resolve(s, "");
+                s.put("type", chosen);
+                if (error == null) {
                     synchronized (this) {
                         List<JSONObject> all = sources();
                         for (int i = 0; i < all.size(); i++) if (all.get(i).optString("id").equals(s.optString("id"))) all.set(i, s);
