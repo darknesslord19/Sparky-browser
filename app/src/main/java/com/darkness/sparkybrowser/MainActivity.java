@@ -258,10 +258,11 @@ public class MainActivity extends BrowserActivity {
             for (int j = 0; j < 2; j++) {
                 View v = i + j < cards.size() ? cards.get(i + j) : new View(this);
                 LinearLayout.LayoutParams p = lp(0, -1, 1);
-                p.setMargins(j == 0 ? 0 : dp(5), 0, j == 0 ? dp(5) : 0, dp(10));
+                p.setMargins(j == 0 ? 0 : dp(5), 0, j == 0 ? dp(5) : 0, 0);
                 row.addView(v, p);
             }
-            l.addView(row);
+            // Alt boşluk satıra verilir; karta verilirse ortalama onu yukarı kaydırıp üstünü kırpar.
+            l.addView(row, margins(-1, -2, 0, 0, 0, 10));
         }
     }
     private View siteCard(Tab t, String host, int image, String name, String key, String[][] options, boolean reload) {
