@@ -44,6 +44,8 @@ abstract class BrowserActivity extends BaseActivity {
         final List<Media> media = new ArrayList<>();
         /** Medya için incelenen ağ isteği sayısı. */
         volatile int requests;
+        /** Son sayfa isteğinin zamanı; bundan eski medya yeni sayfaya taşınmaz. */
+        volatile long navigated;
     }
     static final class Media {
         final String url, type, referer, agent; final long time = System.currentTimeMillis();
@@ -559,6 +561,7 @@ abstract class BrowserActivity extends BaseActivity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 t.requests++;
+                if (r.isForMainFrame()) t.navigated = System.currentTimeMillis();
                 sniff(t, r.getUrl().toString(), r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 if (r.isForMainFrame()) {
@@ -582,7 +585,12 @@ abstract class BrowserActivity extends BaseActivity {
                 }
                 return null;
             }
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { t.editing = false; update(t, url); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                // İndirme gibi sayfayı değiştirmeyen istekler buraya gelmez, liste korunur.
+                long since = t.navigated;
+                t.media.removeIf(m -> m.time < since);
+                t.editing = false; update(t, url);
+            }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { update(t, url); }
             @Override public void onPageFinished(WebView v, String url) {
                 if (store.flag("zoomalways", false) && t.offline == null)
@@ -755,7 +763,12 @@ abstract class BrowserActivity extends BaseActivity {
     private void addMedia(Tab t, Media m) {
         for (Media old : t.media) if (old.url.equals(m.url)) return;
         t.media.add(0, m);
-        if (t.media.size() > 60) t.media.remove(t.media.size() - 1);
+        if (t.media.size() > 60) {
+            // Dolunca önce en eski tekil dosya atılır; oynatma listeleri (ana link) korunur.
+            int drop = t.media.size() - 1;
+            while (drop > 0 && t.media.get(drop).type.matches("M3U8|MPD")) drop--;
+            t.media.remove(drop > 0 ? drop : t.media.size() - 1);
+        }
         if (isShown(t)) snifferButton.setImageTintList(ColorStateList.valueOf(Theme.ACCENT));
     }
     private String snifferScript, adScript;
