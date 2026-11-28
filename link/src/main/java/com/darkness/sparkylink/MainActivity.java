@@ -38,7 +38,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Tv tv;
     private LinearLayout body;
-    private TextView connectionText, sendButton, addButton, notesTab, remoteTab, playingText;
+    private TextView connectionText, playingText;
+    private LinearLayout sendButton, notesTab, remoteTab;
     private View dot, actions;
     private boolean remote, sending, online;
     private Dialog open;
@@ -49,6 +50,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("notes", MODE_PRIVATE);
         tv = new Tv(getApplicationContext());
         load();
+        renameOld();
         build();
         render();
         if (state == null) shared(getIntent());
@@ -78,6 +80,30 @@ public class MainActivity extends Activity {
     }
     private void save() { prefs.edit().putString("notes", new JSONArray(notes).toString()).apply(); }
     private File file(String id) { return new File(getFilesDir(), "note_" + id + ".m3u"); }
+    private List<String> noteNames() {
+        List<String> out = new ArrayList<>();
+        for (JSONObject n : notes) out.add(n.optString("name"));
+        return out;
+    }
+    private void rememberNumber(List<String> names) {
+        prefs.edit().putInt("film", Math.max(prefs.getInt("film", 0), Lines.highest("Film", names))).apply();
+    }
+    /** Önceki sürümün linkten ürettiği anlaşılmaz adlar "Film N" yapılır; TV'de güncellenmesi için yeniden gönderilmelidir. */
+    private void renameOld() {
+        if (prefs.getBoolean("renamed", false)) return;
+        for (int i = notes.size() - 1; i >= 0; i--) {
+            JSONObject n = notes.get(i);
+            String url = n.optString("url"), name = n.optString("name");
+            if (n.optBoolean("file") || url.isEmpty()) continue;
+            String old = Lines.nameFrom(url);
+            if (!name.equals(old.length() > 80 ? old.substring(0, 80) : old)) continue;
+            String next = Lines.assign(Collections.singletonList(new Lines.Link("", url)), "", noteNames(), prefs.getInt("film", 0)).get(0);
+            put(n, "name", next); put(n, "sent", false);
+            rememberNumber(Collections.singletonList(next));
+        }
+        save();
+        prefs.edit().putBoolean("renamed", true).apply();
+    }
     private static String newId() { return UUID.randomUUID().toString().replace("-", "").substring(0, 20); }
     private static void put(JSONObject o, String k, Object v) {
         try { o.put(k, v); } catch (JSONException e) { throw new IllegalStateException(e); }
@@ -133,26 +159,51 @@ public class MainActivity extends Activity {
         body = column(); body.setPadding(dp(14), dp(6), dp(14), dp(14));
         scroll.addView(body);
         root.addView(scroll, size(-1, 0, 1));
-        LinearLayout bar = row(); bar.setPadding(dp(14), dp(6), dp(14), dp(8));
-        sendButton = pill("➤ TV'ye gönder", ACCENT, Color.WHITE, this::send);
-        bar.addView(sendButton, size(0, -2, 1));
-        addButton = pill("+ Ekle", INK, Color.WHITE, () -> addSheet(""));
-        LinearLayout.LayoutParams ap = size(-2, -2, 0); ap.leftMargin = dp(10);
-        bar.addView(addButton, ap);
+        LinearLayout bar = row(); bar.setPadding(dp(14), dp(8), dp(14), dp(10));
+        View addButton = action(R.drawable.ic_plus, "Ekle", INK, outline(Color.WHITE, 0xFFD4D4D8, 16), () -> addSheet(""));
+        bar.addView(addButton, size(0, dp(54), 1));
+        sendButton = action(R.drawable.ic_send, "TV'ye gönder", Color.WHITE, round(INK, dp(16)), this::send);
+        LinearLayout.LayoutParams sp = size(0, dp(54), 1.35f); sp.leftMargin = dp(10);
+        bar.addView(sendButton, sp);
         actions = bar;
         root.addView(bar);
         View divider = new View(this); divider.setBackgroundColor(LINE);
         root.addView(divider, size(-1, dp(1), 0));
-        LinearLayout nav = row();
-        notesTab = tab("📝 Defterim", false); remoteTab = tab("🎮 Kumanda", true);
+        LinearLayout nav = row(); nav.setPadding(0, dp(7), 0, dp(7));
+        notesTab = tab(R.drawable.ic_note, "Defterim", false); remoteTab = tab(R.drawable.ic_remote, "Kumanda", true);
         nav.addView(notesTab, size(0, -2, 1)); nav.addView(remoteTab, size(0, -2, 1));
         root.addView(nav);
         setContentView(root);
     }
-    private TextView tab(String name, boolean isRemote) {
-        TextView t = bold(name, 14, DIM); t.setGravity(Gravity.CENTER); t.setPadding(0, dp(14), 0, dp(16));
-        t.setOnClickListener(v -> { remote = isRemote; render(); if (isRemote) press(null); });
-        return t;
+    private ImageView icon(int res, int color) {
+        ImageView i = new ImageView(this); i.setImageResource(res); i.setImageTintList(ColorStateList.valueOf(color));
+        return i;
+    }
+    /** Simge ve yazısı ortalanmış düğme; yazı ikinci öğedir. */
+    private LinearLayout action(int res, String name, int color, android.graphics.drawable.Drawable background, Runnable click) {
+        LinearLayout l = row(); l.setGravity(Gravity.CENTER); l.setBackground(background);
+        l.addView(icon(res, color), size(dp(20), dp(20), 0));
+        TextView t = bold(name, 15, color); t.setPadding(dp(8), 0, 0, 0); t.setSingleLine(true);
+        l.addView(t);
+        l.setFocusable(true); l.setContentDescription(name);
+        l.setOnClickListener(v -> click.run());
+        return l;
+    }
+    private LinearLayout tab(int res, String name, boolean isRemote) {
+        LinearLayout l = column(); l.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView i = icon(res, DIM); i.setPadding(dp(20), dp(4), dp(20), dp(4));
+        l.addView(i, size(dp(64), dp(30), 0));
+        TextView t = bold(name, 12, DIM); t.setPadding(0, dp(3), 0, 0);
+        l.addView(t);
+        l.setFocusable(true); l.setContentDescription(name);
+        l.setOnClickListener(v -> { remote = isRemote; render(); if (isRemote) press(null); });
+        return l;
+    }
+    private void paintTab(LinearLayout tab, boolean on) {
+        ImageView i = (ImageView) tab.getChildAt(0);
+        i.setImageTintList(ColorStateList.valueOf(on ? INK : DIM));
+        i.setBackground(on ? round(0xFFE4E4E7, dp(15)) : null);
+        ((TextView) tab.getChildAt(1)).setTextColor(on ? INK : DIM);
     }
     private void showConnection() {
         dot.setBackground(round(online ? 0xFF16A34A : 0xFFA1A1AA, dp(5)));
@@ -170,7 +221,7 @@ public class MainActivity extends Activity {
     }
     private void render() {
         body.removeAllViews();
-        notesTab.setTextColor(remote ? DIM : INK); remoteTab.setTextColor(remote ? INK : DIM);
+        paintTab(notesTab, !remote); paintTab(remoteTab, remote);
         actions.setVisibility(remote ? View.GONE : View.VISIBLE);
         showConnection();
         if (remote) { renderRemote(); return; }
@@ -184,9 +235,13 @@ public class MainActivity extends Activity {
     }
     private void updateSend() {
         selected.retainAll(ids());
-        sendButton.setText(sending ? "Gönderiliyor…" : "➤ TV'ye gönder" + (selected.isEmpty() ? "" : " (" + selected.size() + ")"));
-        sendButton.setEnabled(!sending && !selected.isEmpty());
-        sendButton.setBackground(round(sendButton.isEnabled() ? ACCENT : 0xFFD4D4D8, dp(24)));
+        ((TextView) sendButton.getChildAt(1)).setText(sending ? "Gönderiliyor…" : "TV'ye gönder" + (selected.isEmpty() ? "" : " (" + selected.size() + ")"));
+        boolean ready = !sending && !selected.isEmpty();
+        sendButton.setEnabled(ready);
+        sendButton.setBackground(round(ready ? INK : SOFT, dp(16)));
+        int color = ready ? Color.WHITE : 0xFFA1A1AA;
+        ((ImageView) sendButton.getChildAt(0)).setImageTintList(ColorStateList.valueOf(color));
+        ((TextView) sendButton.getChildAt(1)).setTextColor(color);
     }
     private Set<String> ids() {
         Set<String> out = new HashSet<>();
@@ -219,9 +274,9 @@ public class MainActivity extends Activity {
         t.addView(tags);
         if (!n.optString("error").isEmpty()) t.addView(text(n.optString("error"), 12, 0xFFB91C1C));
         c.addView(t, size(0, -2, 1));
-        TextView more = bold("⋮", 20, DIM); more.setGravity(Gravity.CENTER); more.setContentDescription("Seçenekler");
+        ImageView more = icon(R.drawable.ic_more, DIM); more.setPadding(dp(9), dp(13), dp(9), dp(13)); more.setContentDescription("Seçenekler");
         more.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(n.optString("name"))
-            .setItems(new String[]{"Düzenle", "Sil"}, (d, i) -> {
+            .setItems(new String[]{"Adını / ayarlarını düzenle", "Sil"}, (d, i) -> {
                 if (i == 0) editSheet(n);
                 else new AlertDialog.Builder(this).setMessage("Defterden silinsin mi? TV'deki kopyası TV ayarlarından silinir.")
                     .setPositiveButton("Sil", (x, w) -> { notes.remove(n); file(id).delete(); save(); render(); })
@@ -229,6 +284,12 @@ public class MainActivity extends Activity {
             }).show());
         c.addView(more, size(dp(40), dp(48), 0));
         c.setOnClickListener(v -> box.toggle());
+        name.setOnClickListener(v -> editSheet(n));
+        name.setCompoundDrawablePadding(dp(6));
+        android.graphics.drawable.Drawable pen = getDrawable(R.drawable.ic_edit).mutate();
+        pen.setTint(DIM); pen.setBounds(0, 0, dp(15), dp(15));
+        name.setCompoundDrawablesRelative(null, null, pen, null);
+        name.setLayoutParams(size(-2, -2, 0));
         return c;
     }
 
@@ -291,10 +352,13 @@ public class MainActivity extends Activity {
     }
     private void addSheet(String initial) {
         LinearLayout l = column();
+        EditText title = field("Ad (boşsa Film 1, Film 2 …)", "");
+        title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(70)});
+        l.addView(title);
         EditText links = field("Her satıra bir link:\nKanal adı | https://…m3u8\nhttps://…liste.m3u", initial);
         links.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         links.setMinLines(4); links.setMaxLines(7); links.setGravity(Gravity.TOP);
-        l.addView(links);
+        l.addView(links, spaced(9));
         TextView count = text("", 12, DIM); l.addView(count, spaced(6));
         Runnable recount = () -> {
             int n = Lines.parse(links.getText().toString()).size();
@@ -315,22 +379,25 @@ public class MainActivity extends Activity {
         TextView toggle = text("▸ Gelişmiş (gerekirse)", 14, DIM); toggle.setPadding(0, dp(6), 0, dp(6));
         toggle.setOnClickListener(v -> advanced.setVisibility(advanced.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
         l.addView(toggle, spaced(6)); l.addView(advanced);
-        l.addView(pill("📄 Telefondan .m3u dosyası seç", SOFT, INK, () -> {
+        l.addView(action(R.drawable.ic_file, "Telefondan .m3u dosyası seç", INK, round(SOFT, dp(24)), () -> {
             fileCategory = category.getText().toString().trim();
             try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), REQ_FILE); }
             catch (ActivityNotFoundException e) { toast("Dosya seçici bulunamadı"); }
-        }), spaced(8));
+        }), new LinearLayout.LayoutParams(-1, dp(50)));
         Dialog[] d = new Dialog[1];
         l.addView(twoButtons("İptal", () -> d[0].dismiss(), "Kaydet", () -> {
             List<Lines.Link> found = Lines.parse(links.getText().toString());
             if (found.isEmpty()) { toast("En az bir link yaz"); return; }
-            int at = 0;
-            for (Lines.Link link : found) {
+            String typed = title.getText().toString().trim();
+            List<String> names = Lines.assign(found, typed, noteNames(), prefs.getInt("film", 0));
+            rememberNumber(names);
+            for (int at = 0; at < found.size(); at++) {
+                Lines.Link link = found.get(at);
                 JSONObject n = new JSONObject();
-                put(n, "id", newId()); put(n, "name", link.name); put(n, "url", link.url); put(n, "type", TYPES[type[0]]);
+                put(n, "id", newId()); put(n, "name", names.get(at)); put(n, "url", link.url); put(n, "type", TYPES[type[0]]);
                 put(n, "category", category.getText().toString().trim()); put(n, "referer", referer.getText().toString().trim());
                 put(n, "agent", agent.getText().toString().trim());
-                notes.add(at++, n);
+                notes.add(at, n);
                 selected.add(n.optString("id"));
             }
             save(); remote = false; render(); d[0].dismiss();
@@ -351,7 +418,11 @@ public class MainActivity extends Activity {
             String link = url.getText().toString().trim();
             if (!isFile && !link.matches("(?i)(https?|rtsp)://\\S+")) { toast("Link http, https veya rtsp ile başlamalı"); return; }
             String title = name.getText().toString().trim();
-            put(n, "name", title.isEmpty() ? "Kanal" : title); put(n, "url", isFile ? "" : link); put(n, "type", TYPES[type[0]]);
+            if (title.isEmpty()) {
+                title = Lines.assign(Collections.singletonList(new Lines.Link("", link)), "", noteNames(), prefs.getInt("film", 0)).get(0);
+                rememberNumber(Collections.singletonList(title));
+            }
+            put(n, "name", title); put(n, "url", isFile ? "" : link); put(n, "type", TYPES[type[0]]);
             put(n, "category", category.getText().toString().trim()); put(n, "referer", referer.getText().toString().trim());
             put(n, "agent", agent.getText().toString().trim()); put(n, "sent", false); n.remove("error");
             selected.add(n.optString("id"));
@@ -408,12 +479,15 @@ public class MainActivity extends Activity {
             list.removeAllViews();
             List<Tv.Found> all;
             synchronized (tv.found) { all = new ArrayList<>(tv.found.values()); }
-            if (all.isEmpty()) list.addView(text("🔎 TV aranıyor…", 14, INK));
+            if (all.isEmpty()) list.addView(text("TV aranıyor…", 14, INK));
             if (all.size() == 1 && chosen[0] == null) chosen[0] = all.get(0);
             for (Tv.Found f : all) {
                 boolean on = chosen[0] != null && chosen[0].name.equals(f.name);
                 if (on) chosen[0] = f;
-                TextView t = bold("📺 " + f.name + "\n" + f.host, 14, INK);
+                TextView t = bold(f.name + "\n" + f.host, 14, INK);
+                android.graphics.drawable.Drawable screen = getDrawable(R.drawable.ic_tv).mutate();
+                screen.setTint(INK); screen.setBounds(0, 0, dp(26), dp(26));
+                t.setCompoundDrawablesRelative(screen, null, null, null); t.setCompoundDrawablePadding(dp(12)); t.setGravity(Gravity.CENTER_VERTICAL);
                 t.setPadding(dp(14), dp(10), dp(14), dp(10));
                 GradientDrawable bg = round(Color.WHITE, dp(14)); bg.setStroke(dp(on ? 2 : 1), on ? ACCENT : LINE); t.setBackground(bg);
                 t.setOnClickListener(v -> { chosen[0] = f; address.setText(""); for (int i = 0; i < list.getChildCount(); i++) list.getChildAt(i).setAlpha(list.getChildAt(i) == v ? 1f : 0.45f); });
@@ -504,24 +578,35 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Kumanda ----------
-    private TextView key(String name, String command, boolean main) {
-        TextView t = bold(name, main ? 18 : 14, main ? INK : Color.WHITE);
-        t.setGravity(Gravity.CENTER); t.setBackground(round(main ? Color.WHITE : 0xFF2D2F36, dp(main ? 40 : 16)));
-        t.setOnClickListener(v -> { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); press(command); });
-        return t;
+    /** label null ise yalnızca simge, res 0 ise yalnızca yazı gösterilir. */
+    private View key(int res, String label, String description, String command, boolean primary) {
+        LinearLayout l = column(); l.setGravity(Gravity.CENTER);
+        l.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x440AA9E8),
+            round(primary ? Color.WHITE : 0xFF2D2F36, dp(primary ? 40 : 18)), null));
+        if (res != 0) l.addView(icon(res, Color.WHITE), size(dp(label == null ? 28 : 22), dp(label == null ? 28 : 22), 0));
+        if (label != null) {
+            TextView t = bold(label, res == 0 ? 18 : 11, primary ? INK : Color.WHITE); t.setGravity(Gravity.CENTER);
+            if (res != 0) t.setPadding(0, dp(4), 0, 0);
+            l.addView(t);
+        }
+        l.setFocusable(true); l.setContentDescription(description);
+        l.setOnClickListener(v -> { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); press(command); });
+        return l;
     }
     private void renderRemote() {
         LinearLayout pad = column(); pad.setBackground(round(0xFF1C1D21, dp(34))); pad.setPadding(dp(14), dp(14), dp(14), dp(14));
         View[][] rows = {
-            {new View(this), key("▲", "up", false), new View(this)},
-            {key("◀", "left", false), key("OK", "ok", true), key("▶", "right", false)},
-            {new View(this), key("▼", "down", false), new View(this)},
-            {key("↩ Geri", "back", false), key("☰ Menü", "menu", false), key("★ Favori", "fav", false)},
-            {key("Kanal +", "chup", false), key("⏯ Oynat", "play", false), key("Kanal −", "chdown", false)}};
+            {new View(this), key(R.drawable.ic_up, null, "Yukarı", "up", false), new View(this)},
+            {key(R.drawable.ic_left, null, "Sol", "left", false), key(0, "OK", "Tamam", "ok", true), key(R.drawable.ic_right, null, "Sağ", "right", false)},
+            {new View(this), key(R.drawable.ic_down, null, "Aşağı", "down", false), new View(this)},
+            {key(R.drawable.ic_back, "Geri", "Geri", "back", false), key(R.drawable.ic_menu, "Menü", "Menü", "menu", false),
+                key(R.drawable.ic_star, "Favori", "Favori", "fav", false)},
+            {key(R.drawable.ic_plus, "Kanal", "Sonraki kanal", "chup", false), key(R.drawable.ic_playpause, "Oynat", "Oynat veya duraklat", "play", false),
+                key(R.drawable.ic_minus, "Kanal", "Önceki kanal", "chdown", false)}};
         for (int r = 0; r < rows.length; r++) {
             LinearLayout line = row();
             for (View v : rows[r]) {
-                LinearLayout.LayoutParams p = size(0, dp(r < 3 ? 66 : 52), 1); p.setMargins(dp(4), dp(r == 3 ? 14 : 4), dp(4), dp(4));
+                LinearLayout.LayoutParams p = size(0, dp(r < 3 ? 66 : 62), 1); p.setMargins(dp(4), dp(r == 3 ? 14 : 4), dp(4), dp(4));
                 line.addView(v, p);
             }
             pad.addView(line);

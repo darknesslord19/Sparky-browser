@@ -26,9 +26,37 @@ final class Lines {
             }
             String name = line.substring(0, m.start()).replaceAll("[\\s|:=\\-–]+$", "").trim();
             if (name.isEmpty()) name = pending;
-            if (name.isEmpty()) name = nameFrom(m.group());
             out.add(new Link(name.length() > 80 ? name.substring(0, 80) : name, m.group()));
             pending = "";
+        }
+        return out;
+    }
+    /** "base 3" biçimindeki adlardaki en büyük sayı. */
+    static int highest(String base, Collection<String> names) {
+        Pattern p = Pattern.compile(Pattern.quote(base) + " (\\d{1,6})");
+        int max = 0;
+        for (String n : names) {
+            Matcher m = p.matcher(n);
+            if (m.matches()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        }
+        return max;
+    }
+    /**
+     * Her linke ad verir: satırdaki ad, yoksa yazılan ad, o da yoksa "Film N".
+     * Aynı yazılan ad birden çok linke düşerse numaralanır. last: şimdiye kadar verilen en büyük Film numarası.
+     */
+    static List<String> assign(List<Link> links, String typed, Collection<String> existing, int last) {
+        int unnamed = 0;
+        for (Link l : links) if (l.name.isEmpty()) unnamed++;
+        String base = typed.isEmpty() ? "Film" : typed;
+        int number = highest(base, existing);
+        if (typed.isEmpty()) number = Math.max(number, last);
+        for (Link l : links) number = Math.max(number, highest(base, Collections.singletonList(l.name)));
+        List<String> out = new ArrayList<>();
+        for (Link l : links) {
+            if (!l.name.isEmpty()) out.add(l.name);
+            else if (!typed.isEmpty() && unnamed == 1) out.add(typed);
+            else out.add(base + " " + ++number);
         }
         return out;
     }
