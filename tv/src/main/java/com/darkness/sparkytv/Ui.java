@@ -24,8 +24,8 @@ import okhttp3.Response;
 
 /** TV ekranı için ortak görünüm parçaları. */
 final class Ui {
-    static final int BG = 0xFF0C0D10, PANEL = 0xFF14161A, CARD = 0xFF1A1C21, DIM = 0xFFA1A1AA, ACCENT = 0xFF0AA9E8, DARK = 0xFF0C0D10;
-    private static final int[] COLORS = {0xFF0369A1, 0xFF7C3AED, 0xFFBE123C, 0xFF047857, 0xFFB45309, 0xFF4338CA, 0xFF0F766E, 0xFF52525B};
+    static final int BG = 0xFF0C0D10, PANEL = 0xFF14161A, CARD = 0xFF1A1C21, DIM = 0xFFA1A1AA, ACCENT = 0xFFFFFFFF, DARK = 0xFF0C0D10;
+    private static final int[] COLORS = {0xFF2A2C33, 0xFF33363E, 0xFF3C3F48, 0xFF26282E, 0xFF43464F, 0xFF303239};
 
     static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
     static GradientDrawable round(int color, int radius) {
@@ -45,19 +45,58 @@ final class Ui {
         TextView t = bold(c, s, 16);
         t.setGravity(Gravity.CENTER); t.setPadding(dp(c, 18), dp(c, 11), dp(c, 18), dp(c, 11));
         StateListDrawable bg = new StateListDrawable();
-        GradientDrawable on = round(Color.WHITE, dp(c, 12)); on.setStroke(dp(c, 3), ACCENT);
+        GradientDrawable on = round(Color.WHITE, dp(c, 24));
         bg.addState(new int[]{android.R.attr.state_focused}, on);
-        bg.addState(new int[0], round(0xFF24262C, dp(c, 12)));
+        bg.addState(new int[0], round(0xFF24262C, dp(c, 24)));
         t.setBackground(bg);
         t.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{DARK, Color.WHITE}));
         t.setFocusable(true); t.setClickable(true);
         t.setOnClickListener(v -> click.run());
         return t;
     }
+    /** Yuvarlak simge ve altında adı olan oynatıcı düğmesi; kumanda üzerindeyken simge beyaza döner. */
+    static final class Control {
+        final android.widget.LinearLayout view;
+        final ImageView icon;
+        final TextView caption;
+        Control(Context c, int res, String name, int diameter, Runnable click) {
+            view = new LinearLayout(c); view.setOrientation(LinearLayout.VERTICAL); view.setGravity(Gravity.CENTER_HORIZONTAL);
+            view.setFocusable(true); view.setClickable(true); view.setContentDescription(name);
+            icon = new ImageView(c); icon.setImageResource(res);
+            icon.setDuplicateParentStateEnabled(true);
+            StateListDrawable bg = new StateListDrawable();
+            GradientDrawable on = round(Color.WHITE, dp(c, diameter / 2f));
+            GradientDrawable off = round(0x24FFFFFF, dp(c, diameter / 2f)); off.setStroke(dp(c, 1), 0x33FFFFFF);
+            bg.addState(new int[]{android.R.attr.state_focused}, on);
+            bg.addState(new int[]{android.R.attr.state_pressed}, on);
+            bg.addState(new int[0], off);
+            icon.setBackground(bg);
+            ColorStateList tint = new ColorStateList(new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
+                new int[]{DARK, DARK, Color.WHITE});
+            icon.setImageTintList(tint);
+            int pad = dp(c, diameter * 0.27f);
+            icon.setPadding(pad, pad, pad, pad);
+            FrameLayout holder = new FrameLayout(c); holder.setDuplicateParentStateEnabled(true);
+            holder.addView(icon, new FrameLayout.LayoutParams(dp(c, diameter), dp(c, diameter), Gravity.CENTER));
+            // Farklı boydaki düğmelerin merkezleri aynı hizada kalır.
+            view.addView(holder, new LinearLayout.LayoutParams(-1, dp(c, 66)));
+            caption = line(text(c, name, 12, 0xFFB4B4BC)); caption.setGravity(Gravity.CENTER); caption.setPadding(0, dp(c, 4), 0, 0);
+            view.addView(caption, new LinearLayout.LayoutParams(-1, -2));
+            view.setOnFocusChangeListener((v, focused) -> {
+                caption.setTextColor(focused ? Color.WHITE : 0xFFB4B4BC);
+                caption.setTypeface(focused ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+                icon.animate().scaleX(focused ? 1.1f : 1f).scaleY(focused ? 1.1f : 1f).setDuration(120);
+            });
+            view.setOnClickListener(v -> click.run());
+        }
+        void set(int res, String name) {
+            icon.setImageResource(res); caption.setText(name); view.setContentDescription(name);
+        }
+    }
     /** Liste ve ızgarada seçili öğenin çerçevesi; yalnızca odak o listedeyken görünür. */
     static Drawable selector(Context c) {
         StateListDrawable s = new StateListDrawable();
-        GradientDrawable on = round(0x330AA9E8, dp(c, 12)); on.setStroke(dp(c, 3), ACCENT);
+        GradientDrawable on = round(0x26FFFFFF, dp(c, 12)); on.setStroke(dp(c, 3), ACCENT);
         s.addState(new int[]{android.R.attr.state_focused}, on);
         s.addState(new int[0], new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         return s;

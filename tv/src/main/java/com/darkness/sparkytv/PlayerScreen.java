@@ -34,9 +34,13 @@ final class PlayerScreen {
     final FrameLayout root;
     private final PlayerView view;
     private final ProgressBar spinner;
-    private final LinearLayout info, buttons, panel, problem;
+    private final LinearLayout info, panel, problem, progressRow;
+    private final LinearLayout leftGroup, centerGroup, rightGroup;
+    private final ProgressBar progress;
+    private final TextView elapsed, total;
     private final TextView number, title, detail, live, panelTitle, problemText, digitsView;
-    private final TextView backButton, playButton, forwardButton, favoriteButton, retryButton;
+    private final Ui.Control backButton, playButton, forwardButton, favoriteButton;
+    private final TextView retryButton;
     private final ListView panelList;
 
     private ExoPlayer player;
@@ -76,24 +80,43 @@ final class PlayerScreen {
 
         info = column();
         info.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF2000000, 0xCC000000, 0}));
-        info.setPadding(dp(34), dp(50), dp(34), dp(22));
+        info.setPadding(dp(38), dp(56), dp(38), dp(16));
         LinearLayout head = new LinearLayout(activity); head.setGravity(Gravity.CENTER_VERTICAL);
         number = Ui.bold(activity, "", 34); number.setPadding(0, 0, dp(16), 0); head.addView(number);
         LinearLayout names = column();
         title = Ui.line(Ui.bold(activity, "", 24)); detail = Ui.line(Ui.text(activity, "", 15, Ui.DIM));
         names.addView(title); names.addView(detail);
         head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-        live = Ui.bold(activity, "CANLI", 13); live.setBackground(Ui.round(0xFFDC2626, dp(6))); live.setPadding(dp(10), dp(3), dp(10), dp(3));
+        live = Ui.bold(activity, "CANLI", 13); live.setBackground(Ui.round(Color.WHITE, dp(6))); live.setTextColor(Ui.DARK); live.setPadding(dp(10), dp(3), dp(10), dp(3));
         head.addView(live);
         info.addView(head);
-        buttons = new LinearLayout(activity); buttons.setPadding(0, dp(14), 0, 0);
-        addButton("☰ Kanallar", this::showChannels);
-        backButton = addButton("⏪ 10 sn", () -> seek(-10000));
-        playButton = addButton("❚❚ Duraklat", this::togglePlay);
-        forwardButton = addButton("10 sn ⏩", () -> seek(10000));
-        favoriteButton = addButton("☆ Favori", this::toggleFavorite);
-        addButton("⚙ Seçenekler", this::showOptions);
-        info.addView(buttons);
+        progressRow = new LinearLayout(activity); progressRow.setGravity(Gravity.CENTER_VERTICAL); progressRow.setPadding(0, dp(12), 0, 0);
+        elapsed = Ui.text(activity, "", 14, Color.WHITE); total = Ui.text(activity, "", 14, Ui.DIM);
+        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        progress.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x99FFFFFF));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66FFFFFF));
+        progressRow.addView(elapsed);
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(0, dp(10), 1); bar.setMargins(dp(14), 0, dp(14), 0);
+        progressRow.addView(progress, bar);
+        progressRow.addView(total);
+        info.addView(progressRow);
+        // Solda kanal listesi, ortada oynatma, sağda favori ve seçenekler.
+        FrameLayout controls = new FrameLayout(activity);
+        leftGroup = new LinearLayout(activity); centerGroup = new LinearLayout(activity); rightGroup = new LinearLayout(activity);
+        centerGroup.setGravity(Gravity.CENTER);
+        addControl(leftGroup, R.drawable.pl_channels, "Kanallar", 50, this::showChannels);
+        backButton = addControl(centerGroup, R.drawable.pl_rew, "10 sn geri", 52, () -> seek(-10000));
+        playButton = addControl(centerGroup, R.drawable.pl_pause, "Duraklat", 66, this::togglePlay);
+        forwardButton = addControl(centerGroup, R.drawable.pl_fwd, "10 sn ileri", 52, () -> seek(10000));
+        favoriteButton = addControl(rightGroup, R.drawable.pl_star, "Favori", 50, this::toggleFavorite);
+        addControl(rightGroup, R.drawable.pl_options, "Seçenekler", 50, this::showOptions);
+        controls.addView(leftGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.LEFT));
+        controls.addView(centerGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL));
+        controls.addView(rightGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT));
+        LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(-1, -2); below.topMargin = dp(8);
+        info.addView(controls, below);
         root.addView(info, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         panel = column(); panel.setBackgroundColor(0xF214161A); panel.setPadding(dp(12), dp(18), dp(12), dp(12)); panel.setClickable(true);
@@ -108,7 +131,7 @@ final class PlayerScreen {
         problem.addView(problemText);
         retryButton = Ui.button(activity, "Tekrar dene", () -> { retries = 0; start(false); });
         problem.addView(retryButton, new LinearLayout.LayoutParams(-2, -2));
-        TextView other = Ui.button(activity, "☰ Kanallar", this::showChannels);
+        TextView other = Ui.button(activity, "Kanallar", this::showChannels);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.topMargin = dp(10);
         problem.addView(other, p);
         root.addView(problem, new FrameLayout.LayoutParams(-1, -1));
@@ -123,12 +146,11 @@ final class PlayerScreen {
     private void tapped() { if (panelKind != null) closePanel(); else showInfo(info.getVisibility() != View.VISIBLE); }
     private int dp(float v) { return Ui.dp(activity, v); }
     private LinearLayout column() { LinearLayout l = new LinearLayout(activity); l.setOrientation(LinearLayout.VERTICAL); return l; }
-    private TextView addButton(String name, Runnable click) {
-        TextView b = Ui.button(activity, name, () -> { click.run(); keep(); });
-        b.setId(View.generateViewId());
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.rightMargin = dp(10);
-        buttons.addView(b, p);
-        return b;
+    private Ui.Control addControl(LinearLayout group, int res, String name, int diameter, Runnable click) {
+        Ui.Control c = new Ui.Control(activity, res, name, diameter, () -> { click.run(); keep(); });
+        c.view.setId(View.generateViewId());
+        group.addView(c.view, new LinearLayout.LayoutParams(dp(88), -2));
+        return c;
     }
     private View catcher() { return root.getChildAt(1); }
     private void digitsViewVisible(boolean on) { digitsView.setVisibility(on ? View.VISIBLE : View.GONE); }
@@ -230,14 +252,24 @@ final class PlayerScreen {
         StringBuilder s = new StringBuilder(item.group);
         Format video = player.getVideoFormat();
         if (video != null && video.height > 0) s.append(" • ").append(video.height).append('p');
-        if (seekable()) s.append(" • ").append(clock(player.getCurrentPosition())).append(" / ").append(clock(player.getDuration()));
         if (sleep > 0) s.append(" • Uyku: ").append(sleep).append(" dk");
         detail.setText(s);
         live.setVisibility(live() ? View.VISIBLE : View.GONE);
-        backButton.setVisibility(seekable() ? View.VISIBLE : View.GONE);
-        forwardButton.setVisibility(seekable() ? View.VISIBLE : View.GONE);
-        playButton.setText(player.getPlayWhenReady() ? "❚❚ Duraklat" : "▶ Oynat");
-        favoriteButton.setText(library.favorite(item) ? "★ Favoride" : "☆ Favori");
+        boolean movable = seekable();
+        progressRow.setVisibility(movable ? View.VISIBLE : View.GONE);
+        if (movable) {
+            long length = player.getDuration();
+            elapsed.setText(clock(player.getCurrentPosition()));
+            total.setText(clock(length));
+            progress.setProgress((int) (player.getCurrentPosition() * 1000 / length));
+            progress.setSecondaryProgress((int) (player.getBufferedPosition() * 1000 / length));
+        }
+        backButton.view.setVisibility(movable ? View.VISIBLE : View.GONE);
+        forwardButton.view.setVisibility(movable ? View.VISIBLE : View.GONE);
+        boolean playing = player.getPlayWhenReady();
+        playButton.set(playing ? R.drawable.pl_pause : R.drawable.pl_play, playing ? "Duraklat" : "Oynat");
+        boolean liked = library.favorite(item);
+        favoriteButton.set(liked ? R.drawable.pl_star_full : R.drawable.pl_star, liked ? "Favoride" : "Favori");
     }
     private void togglePlay() {
         if (player == null) return;
@@ -251,7 +283,7 @@ final class PlayerScreen {
     }
     private void toggleFavorite() {
         if (current() == null) return;
-        activity.toast(library.toggleFavorite(current()) ? "★ Favorilere eklendi" : "Favorilerden çıkarıldı");
+        activity.toast(library.toggleFavorite(current()) ? "Favorilere eklendi" : "Favorilerden çıkarıldı");
         describe();
     }
 
@@ -263,7 +295,7 @@ final class PlayerScreen {
         info.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
             describe();
-            if (!was) playButton.requestFocus();
+            if (!was) playButton.view.requestFocus();
             keep();
         } else if (panelKind == null) catcher().requestFocus();
     }

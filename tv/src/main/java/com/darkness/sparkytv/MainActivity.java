@@ -23,7 +23,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity implements Server.App {
     private enum Screen { PAIR, HOME, MENU, PLAYER }
-    private static final String RECENT = "Son izlenenler", FAVORITES = "Favoriler", ALL = "Tüm kanallar", SETTINGS = "⚙ Ayarlar";
+    private static final String RECENT = "Son izlenenler", FAVORITES = "Favoriler", ALL = "Tüm kanallar", SETTINGS = "Ayarlar";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
@@ -160,7 +160,7 @@ public class MainActivity extends Activity implements Server.App {
     @Override public Set<String> tokens() { return library.tokens(); }
     @Override public void addToken(String token) { library.addToken(token); }
     @Override public void paired() {
-        main.post(() -> { toast("📱 Telefon eşleşti"); if (screen == Screen.PAIR) showHome(); });
+        main.post(() -> { toast("Telefon eşleşti"); if (screen == Screen.PAIR) showHome(); });
     }
     @Override public String handle(String path, String body) throws Exception {
         if (path.equals("/add")) {
@@ -172,7 +172,7 @@ public class MainActivity extends Activity implements Server.App {
                 results.put(r);
             }
             library.load();
-            String message = (channels > 0 ? "📱 Telefondan " + channels + " kanal geldi" : "📱 Kanal eklenemedi") + (failed > 0 ? " (" + failed + " hata)" : "");
+            String message = (channels > 0 ? "Telefondan " + channels + " kanal geldi" : "Kanal eklenemedi") + (failed > 0 ? " (" + failed + " hata)" : "");
             main.post(() -> { toast(message); reload(); });
             return new JSONObject().put("results", results).toString();
         }
@@ -378,7 +378,7 @@ public class MainActivity extends Activity implements Server.App {
         return c;
     }
     private void toggleFavorite(Library.Item item) {
-        toast(library.toggleFavorite(item) ? "★ Favorilere eklendi" : "Favorilerden çıkarıldı");
+        toast(library.toggleFavorite(item) ? "Favorilere eklendi" : "Favorilerden çıkarıldı");
         favorites = library.favorites();
         if (category.equals(FAVORITES)) fillGrid(false); else gridAdapter.notifyDataSetChanged();
     }
