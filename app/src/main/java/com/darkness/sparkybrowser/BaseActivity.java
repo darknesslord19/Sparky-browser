@@ -126,7 +126,7 @@ abstract class BaseActivity extends Activity {
         private String[] items;
         private DialogInterface.OnClickListener onYes, onNo, onItem;
         private Runnable onClose;
-        private boolean top;
+        private boolean top, handle;
         TextView positive;
 
         Pop setTitle(CharSequence s) { title = s; return this; }
@@ -137,6 +137,8 @@ abstract class BaseActivity extends Activity {
         Pop setNegativeButton(CharSequence s, DialogInterface.OnClickListener c) { no = s; onNo = c; return this; }
         Pop onClose(Runnable r) { onClose = r; return this; }
         Pop atTop() { top = true; return this; }
+        /** Üstte küçük tutamaç çizgisi. */
+        Pop withHandle() { handle = true; return this; }
 
         private TextView action(CharSequence s, boolean primary, View.OnClickListener c) {
             TextView t = pill(s.toString(), primary ? Theme.ACCENT : th.card, primary ? Color.WHITE : th.text, c);
@@ -150,7 +152,12 @@ abstract class BaseActivity extends Activity {
             Dialog d = new Dialog(BaseActivity.this, th.dark ? android.R.style.Theme_Material_Dialog_NoActionBar : android.R.style.Theme_Material_Light_Dialog_NoActionBar);
             LinearLayout card = column();
             GradientDrawable bg = round(th.bg, dp(28)); bg.setStroke(dp(1), th.line);
-            card.setBackground(bg); card.setPadding(0, dp(22), 0, dp(16));
+            card.setBackground(bg); card.setPadding(0, dp(handle ? 10 : 22), 0, dp(16));
+            if (handle) {
+                View grip = new View(BaseActivity.this); grip.setBackground(round(th.dark ? 0x44FFFFFF : 0x33000000, dp(3)));
+                LinearLayout.LayoutParams g = margins(dp(40), dp(4), 0, 0, 0, 16); g.gravity = Gravity.CENTER_HORIZONTAL;
+                card.addView(grip, g);
+            }
             LinearLayout body = column();
             if (title != null) {
                 TextView t = bold(title.toString(), 19); t.setMaxLines(3); t.setEllipsize(TextUtils.TruncateAt.END);

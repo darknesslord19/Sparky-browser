@@ -763,7 +763,7 @@ public class MainActivity extends BrowserActivity {
         toggle(s, "recovery", true, "Kurtarma modu", "Kapatılan sekmeleri geri açabil");
         s = section(l, R.drawable.i_globe, "Gezinme");
         toggle(s, "noimg", false, "Resimleri yükleme", "Web sayfalarında resimleri engelle");
-        toggle(s, "popups", false, "Açılır pencereleri engelle", "Sitelerin yeni pencere açmasını tamamen engelle");
+        toggle(s, "popups", false, "Açılır pencereleri sormadan engelle", "Kapalıyken başka siteye açılan pencereler için sorulur");
         toggle(s, "mute", false, "Sesi kapat", "Tüm siteleri sessize al (destekleyen WebView'lerde)");
         toggle(s, "external", true, "Dış uygulamaları aç", "Sitelerin sana sorarak uygulama açmasına izin ver");
         toggle(s, "zoomalways", false, "Her sayfada yakınlaştır", "Yakınlaştırma kısıtlamalarını aşmayı dene");

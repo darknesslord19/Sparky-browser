@@ -36,6 +36,8 @@ abstract class BrowserActivity extends BaseActivity {
         Bundle state; long used;
         /** Sayfanın açtığı yeni pencere; açan sayfanın alan adı. */
         boolean popup; String opener;
+        /** Açılmasına henüz karar verilmemiş pencere; sekme listesine eklenmez. */
+        volatile boolean pending, asked;
         /** Bu sekmede yakalanan medya adresleri. */
         final List<Media> media = new ArrayList<>();
         /** Medya için incelenen ağ isteği sayısı. */
@@ -148,6 +150,7 @@ abstract class BrowserActivity extends BaseActivity {
     }
     @Override protected void onDestroy() {
         closeSheets();
+        for (Tab t : new ArrayList<>(held)) discardPopup(t);
         for (Tab t : tabs) if (t.web != null) { detach(t.web); t.web.destroy(); }
         if (OPEN.get(myId) == this) OPEN.remove(myId);
         super.onDestroy();
@@ -295,6 +298,38 @@ abstract class BrowserActivity extends BaseActivity {
         trimTabs();
         refreshBar(); progress.setVisibility(View.INVISIBLE);
     }
+    private final List<Tab> held = new ArrayList<>();
+    private boolean askingPopup;
+    private static boolean sameSite(String a, String b) {
+        return a != null && b != null && !b.isEmpty() && Filters.site(a.toLowerCase(Locale.ROOT)).equals(Filters.site(b.toLowerCase(Locale.ROOT)));
+    }
+    private void showPopup(Tab n) {
+        if (!held.remove(n) || n.web == null) return;
+        tabs.add(n); select(tabs.size() - 1);
+    }
+    private void discardPopup(Tab n) {
+        if (!held.remove(n) || n.web == null) return;
+        detach(n.web); n.web.destroy(); n.web = null;
+    }
+    private void askPopup(Tab n, String url) {
+        if (!held.contains(n)) return;
+        // Aynı anda tek soru gösterilir; üst üste gelen pencereler engellenir.
+        if (askingPopup || locked || isFinishing()) { discardPopup(n); return; }
+        askingPopup = true;
+        boolean[] allowed = {false};
+        ask().withHandle().setTitle("Açılır pencere engellendi")
+            .setMessage("Bu sayfa şu adresi açmak istedi: " + hostOf(url))
+            .setNegativeButton("Yine de aç", (d, w) -> {
+                if (n.web == null) return;
+                allowed[0] = true; n.pending = false; n.url = url;
+                siteRules(n, n.web, url);
+                showPopup(n);
+                n.web.loadUrl(url);
+            })
+            .setPositiveButton("Engelle", null)
+            .onClose(() -> { askingPopup = false; if (!allowed[0]) discardPopup(n); })
+            .show();
+    }
     private static final int LIVE_TABS = 5;
     private long useCounter;
     /** Bellek ve işlemci için en eski arka plan sekmeleri boşaltılır; açılınca geri yüklenir. */
@@ -436,6 +471,8 @@ abstract class BrowserActivity extends BaseActivity {
         w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                // Bekleyen pencere başka bir uygulamayı kendiliğinden açamaz.
+                if (t.pending && !isWeb(u)) return true;
                 if (r.isForMainFrame() && isWeb(u) && t.offline == null) siteRules(t, v, u);
                 if (isWeb(u)) {
                     if (t.offline != null) { if (r.hasGesture()) addTab(u, false); return true; }
@@ -449,10 +486,18 @@ abstract class BrowserActivity extends BaseActivity {
                 sniff(t, r.getUrl().toString(), r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 if (r.isForMainFrame()) {
-                    // Tıklamayla açtırılan reklam penceresi kapatılır.
-                    if (t.popup && adsOn(t.opener) && AdBlock.blockedPopup(host)) {
-                        runOnUiThread(() -> { int i = tabs.indexOf(t); if (i >= 0) { closeTab(i); toast("Reklam penceresi engellendi"); } });
-                        return nothing();
+                    if (t.pending && isWeb(r.getUrl().toString())) {
+                        boolean ad = adsOn(t.opener) && AdBlock.blockedPopup(host);
+                        if (!ad && !t.asked && sameSite(host, t.opener)) {
+                            // Sitenin kendi penceresi sormadan açılır.
+                            t.pending = false;
+                            runOnUiThread(() -> showPopup(t));
+                        } else {
+                            // Karar verilene kadar sayfa yüklenmez.
+                            String wanted = r.getUrl().toString();
+                            if (!t.asked) { t.asked = true; runOnUiThread(() -> askPopup(t, wanted)); }
+                            return nothing();
+                        }
                     }
                 } else {
                     String page = hostOf(t.url);
@@ -465,7 +510,7 @@ abstract class BrowserActivity extends BaseActivity {
             @Override public void onPageFinished(WebView v, String url) {
                 if (store.flag("zoomalways", false) && t.offline == null)
                     v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(m)m.content='width=device-width,initial-scale=1,maximum-scale=10,user-scalable=yes';})()", null);
-                if (!t.incognito && isWeb(url)) addHistory(url, v.getTitle());
+                if (!t.incognito && !t.pending && isWeb(url)) addHistory(url, v.getTitle());
             }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
                 if (t.web == v) { detach(v); t.web = null; v.destroy(); if (tabs.get(current) == t) showHome(); toast("Sayfa çöktü."); }
@@ -482,13 +527,19 @@ abstract class BrowserActivity extends BaseActivity {
                 if (store.flag("popups", false) || !gesture) return false;
                 Tab n = new Tab(); n.incognito = t.incognito; n.url = "about:blank"; n.title = "Yeni Sekme";
                 n.popup = true; n.opener = hostOf(t.url);
+                n.pending = true;
                 n.web = createWeb(n);
-                tabs.add(n); select(tabs.size() - 1);
+                held.add(n);
+                // Hiçbir adrese gitmeyen boş pencereler temizlenir.
+                v.postDelayed(() -> { if (n.pending && !n.asked) discardPopup(n); }, 15000);
                 ((WebView.WebViewTransport) result.obj).setWebView(n.web);
                 result.sendToTarget();
                 return true;
             }
-            @Override public void onCloseWindow(WebView v) { int i = tabs.indexOf(t); if (i >= 0) closeTab(i); }
+            @Override public void onCloseWindow(WebView v) {
+                if (held.contains(t)) { v.post(() -> discardPopup(t)); return; }
+                int i = tabs.indexOf(t); if (i >= 0) closeTab(i);
+            }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
