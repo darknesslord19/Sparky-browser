@@ -43,6 +43,8 @@ abstract class BrowserActivity extends BaseActivity {
     }
     static final class Media {
         final String url, type, referer, agent; final long time = System.currentTimeMillis();
+        /** M3U8 incelemesinin sonucu; yalnızca ana iş parçacığında yazılır. */
+        StreamInfo info; boolean checking;
         Media(String url, String type, String referer, String agent) { this.url = url; this.type = type; this.referer = referer; this.agent = agent; }
     }
 

@@ -216,11 +216,85 @@ public class MainActivity extends BrowserActivity {
     }
 
     // ---------- Media Sniffer ----------
-    @Override void showSniffer() {
-        Tab t = tab();
-        LinearLayout l = column(); l.setPadding(dp(16), dp(12), dp(16), dp(18));
-        for (Media m : new ArrayList<>(t.media)) {
-            LinearLayout c = column(); c.setBackground(round(th.card, dp(22))); c.setPadding(dp(14), dp(6), dp(6), dp(14));
+    private static final java.util.concurrent.ExecutorService PROBES = java.util.concurrent.Executors.newFixedThreadPool(3);
+    private Hls.Headers headersFor(Tab t, Media m) {
+        CookieManager jar = cookies(t.incognito);
+        return url -> {
+            Map<String, String> h = new HashMap<>();
+            String c = jar.getCookie(url);
+            if (c != null) h.put("Cookie", c);
+            if (m.referer != null) h.put("Referer", m.referer);
+            if (m.agent != null) h.put("User-Agent", m.agent);
+            return h;
+        };
+    }
+    /** M3U8 içeriğini arka planda okur. Başarısız olanlar liste yeniden açılınca tekrar denenir. */
+    private void inspect(Tab t, Media m, Runnable done) {
+        if (!m.type.equals("M3U8") || m.info != null || m.checking) return;
+        m.checking = true;
+        Hls.Headers headers = headersFor(t, m);
+        PROBES.execute(() -> {
+            StreamInfo result = null;
+            try { result = StreamInfo.analyze(m.url, headers); }
+            catch (java.io.IOException | RuntimeException ignored) {}
+            StreamInfo info = result;
+            runOnUiThread(() -> { m.info = info; m.checking = false; done.run(); });
+        });
+    }
+    /** Ana listenin verdiği bilgi, parçadan yapılan tahminden önceliklidir. */
+    private static StreamInfo.Kind kindOf(Tab t, Media m) {
+        for (Media other : t.media) {
+            if (other.info == null) continue;
+            StreamInfo.Kind k = other.info.children.get(m.url);
+            if (k != null) return k;
+        }
+        if (m.info != null) return m.info.kind;
+        return m.type.matches("MP3|M4A|AAC|OGG|FLAC|AUDIO") ? StreamInfo.Kind.AUDIO : StreamInfo.Kind.UNKNOWN;
+    }
+    private static int heightOf(Tab t, Media m) {
+        if (m.info != null && !m.info.heights.isEmpty()) return m.info.heights.first();
+        for (Media other : t.media) {
+            Integer h = other.info == null ? null : other.info.childHeights.get(m.url);
+            if (h != null) return h;
+        }
+        return 0;
+    }
+    private String describe(Tab t, Media m) {
+        List<String> parts = new ArrayList<>();
+        if (m.info != null && !m.info.heights.isEmpty()) {
+            StringBuilder q = new StringBuilder();
+            for (int h : m.info.heights) q.append(q.length() > 0 ? " / " : "").append(h).append('p');
+            parts.add(q.toString());
+        } else if (heightOf(t, m) > 0) parts.add(heightOf(t, m) + "p");
+        if (m.info != null) {
+            if (m.info.live) parts.add("canlı");
+            else if (m.info.seconds > 0) parts.add(android.text.format.DateUtils.formatElapsedTime(m.info.seconds));
+            if (m.info.encrypted) parts.add("şifreli");
+        }
+        return android.text.TextUtils.join(" • ", parts);
+    }
+    private void fillMedia(Tab t, LinearLayout cards) {
+        cards.removeAllViews();
+        List<Media> sorted = new ArrayList<>(t.media);
+        // Önce ana link; aynı türde uzun olan (kısa reklamlar altta) ve yüksek kaliteli olan üstte.
+        Collections.sort(sorted, (x, y) -> {
+            int c = kindOf(t, x).compareTo(kindOf(t, y));
+            if (c == 0) c = Integer.compare(y.info == null ? 0 : y.info.seconds, x.info == null ? 0 : x.info.seconds);
+            return c != 0 ? c : Integer.compare(heightOf(t, y), heightOf(t, x));
+        });
+        boolean first = true;
+        for (Media m : sorted) {
+            StreamInfo.Kind kind = kindOf(t, m);
+            boolean best = first && (kind == StreamInfo.Kind.MASTER || kind == StreamInfo.Kind.BOTH);
+            first = false;
+            String name = m.checking && kind == StreamInfo.Kind.UNKNOWN ? "İnceleniyor…"
+                : kind == StreamInfo.Kind.MASTER ? "Ana link" : kind == StreamInfo.Kind.BOTH ? "Video + ses"
+                : kind == StreamInfo.Kind.VIDEO ? "Sessiz video" : kind == StreamInfo.Kind.AUDIO ? "Yalnızca ses"
+                : m.type.equals("M3U8") ? "Türü belirlenemedi" : "Medya";
+            LinearLayout c = column();
+            android.graphics.drawable.GradientDrawable background = round(th.card, dp(22));
+            if (best) background.setStroke(dp(2), Theme.ACCENT);
+            c.setBackground(background); c.setPadding(dp(14), dp(6), dp(6), dp(14));
             LinearLayout head = line();
             head.addView(icon(R.drawable.i_sniffer, th.text), lp(dp(20), dp(20), 0));
             TextView type = bold(m.type, 14); type.setPadding(dp(8), 0, dp(8), 0); head.addView(type);
@@ -230,18 +304,34 @@ public class MainActivity extends BrowserActivity {
             head.addView(iconButton(R.drawable.i_share, "Paylaş", v -> share(m.url)), lp(dp(42), dp(44), 0));
             head.addView(iconButton(R.drawable.i_download, "İndir", v -> downloadMedia(t, m)), lp(dp(42), dp(44), 0));
             c.addView(head);
+            String detail = describe(t, m);
+            TextView what = bold((best ? "★ Önerilen • " : "") + name, 15);
+            if (best) what.setTextColor(Theme.ACCENT);
+            what.setPadding(0, dp(2), dp(8), 0); c.addView(what);
+            if (!detail.isEmpty()) c.addView(label(detail, 13, th.dim));
             TextView u = label(m.url, 13, th.dim); u.setMaxLines(3); u.setEllipsize(android.text.TextUtils.TruncateAt.END);
             u.setPadding(0, dp(4), dp(8), 0); c.addView(u);
-            l.addView(c, margins(-1, -2, 0, 0, 0, 12));
+            cards.addView(c, margins(-1, -2, 0, 0, 0, 12));
         }
+    }
+
+    @Override void showSniffer() {
+        Tab t = tab();
+        LinearLayout l = column(); l.setPadding(dp(16), dp(12), dp(16), dp(18));
+        LinearLayout cards = column();
+        l.addView(cards);
+        Runnable[] fill = new Runnable[1];
+        fill[0] = () -> fillMedia(t, cards);
+        fill[0].run();
         if (t.media.isEmpty()) {
             l.addView(empty("Medya bulunamadı.\nSayfayı yenile, videoyu oynat ve yeniden aç."));
             TextView info = label("Tanı: " + t.requests + " ağ isteği incelendi • Sayfa içi yakalama: " + (pageHookSupported() ? "açık" : "bu WebView desteklemiyor"), 12, th.dim);
             info.setGravity(Gravity.CENTER); l.addView(info);
         }
-        sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
+        Dialog shown = sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
             iconButton(R.drawable.i_reload, "Listeyi yenile", v -> { closeSheets(); showSniffer(); }),
             iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); refreshBar(); closeSheets(); showSniffer(); }));
+        for (Media m : new ArrayList<>(t.media)) inspect(t, m, () -> { if (shown.isShowing()) fill[0].run(); });
     }
     private static final int REQ_PLAYER = 40;
     private void choosePlayer(Tab t, Media m) {
@@ -275,15 +365,7 @@ public class MainActivity extends BrowserActivity {
         ask().setTitle("M3U8 indirilsin mi?").setMessage("Yalnızca şifresiz ve canlı olmayan videolar indirilebilir. İndirme hakkın olan içerikleri indir.")
             .setPositiveButton("İndir", (d, w) -> {
                 if (!storageAllowed()) return;
-                CookieManager jar = cookies(t.incognito);
-                HlsDownload.start(this, store, myId, m.url, url -> {
-                    Map<String, String> h = new HashMap<>();
-                    String c = jar.getCookie(url);
-                    if (c != null) h.put("Cookie", c);
-                    if (m.referer != null) h.put("Referer", m.referer);
-                    if (m.agent != null) h.put("User-Agent", m.agent);
-                    return h;
-                }, !t.incognito);
+                HlsDownload.start(this, store, myId, m.url, headersFor(t, m), !t.incognito);
             }).setNegativeButton("Vazgeç", null).show();
     }
     private boolean storageAllowed() {

@@ -13,7 +13,7 @@ final class Hls {
     interface Headers { Map<String, String> forUrl(String url); }
     static final class Plan { final List<String> parts = new ArrayList<>(); boolean mp4; }
 
-    private static InputStream connect(String url, Headers headers) throws IOException {
+    static InputStream connect(String url, Headers headers) throws IOException {
         for (int hop = 0; hop < 6; hop++) {
             URL u = new URL(url);
             if (!u.getProtocol().equals("http") && !u.getProtocol().equals("https")) throw new IOException("Desteklenmeyen adres");
@@ -35,7 +35,7 @@ final class Hls {
         }
         throw new IOException("Çok fazla yönlendirme");
     }
-    private static String text(String url, Headers headers) throws IOException {
+    static String text(String url, Headers headers) throws IOException {
         try (InputStream in = connect(url, headers)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] b = new byte[8192]; int n;
