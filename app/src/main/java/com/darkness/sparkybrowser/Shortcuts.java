@@ -22,7 +22,7 @@ final class Shortcuts {
             Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);
             Bitmap art = Avatar.square(c, b, inner);
-            canvas.drawColor(b.optString("image").isEmpty() ? b.optInt("color", Theme.ACCENT) : art.getPixel(2, 2) | 0xFF000000);
+            canvas.drawColor(b.optString("image").isEmpty() ? Avatar.colorOf(b) : art.getPixel(2, 2) | 0xFF000000);
             canvas.drawBitmap(art, (size - inner) / 2f, (size - inner) / 2f, null);
             icon = Icon.createWithAdaptiveBitmap(bmp);
         } else icon = Icon.createWithBitmap(Avatar.rounded(c, b, 192));

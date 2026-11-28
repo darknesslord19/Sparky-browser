@@ -32,6 +32,10 @@ abstract class BrowserActivity extends BaseActivity {
 
     static final class Tab {
         WebView web; String url = "", title = "Ev", offline; boolean incognito, desktop, editing; Bitmap thumb;
+        /** Bellekten boşaltılan sekmenin geri yükleme bilgisi ve son kullanılma sırası. */
+        Bundle state; long used;
+        /** Sayfanın açtığı yeni pencere; açan sayfanın alan adı. */
+        boolean popup; String opener;
         /** Bu sekmede yakalanan medya adresleri. */
         final List<Media> media = new ArrayList<>();
         /** Medya için incelenen ağ isteği sayısı. */
@@ -86,6 +90,7 @@ abstract class BrowserActivity extends BaseActivity {
         hookServiceWorker();
         buildUi();
         describeTask();
+        refreshShortcutIcons();
         restoreTabs();
         openLink(getIntent());
     }
@@ -93,6 +98,15 @@ abstract class BrowserActivity extends BaseActivity {
         super.onSaveInstanceState(out);
         // Yalnızca tema değişiminde kilidi koru.
         out.putBoolean("unlocked", isChangingConfigurations() && !locked);
+    }
+    /** Sabitlenmiş ana ekran simgelerini yeni ikon setine bir kez geçirir. */
+    private void refreshShortcutIcons() {
+        if (store.flag("icons_v2", false)) return;
+        JSONArray all = store.browsers();
+        for (int i = 0; i < all.length(); i++) {
+            try { Shortcuts.update(this, all.optJSONObject(i)); } catch (IllegalArgumentException | IllegalStateException ignored) {}
+        }
+        store.setFlag("icons_v2", true);
     }
     void refreshEngine() { engineBadge.setText(engineName().substring(0, 1)); }
     private boolean alive() { return me != null && OPEN.get(myId) == this; }
@@ -108,6 +122,7 @@ abstract class BrowserActivity extends BaseActivity {
         refreshEngine();
         describeTask();
         applySettings();
+        if (store.flag("adblock", true)) AdBlock.refresh(this, false, null);
         if (locked) showLock();
         WebView w = tabs.get(current).web;
         if (w != null) w.onResume();
@@ -124,6 +139,10 @@ abstract class BrowserActivity extends BaseActivity {
         if (!alive() || isChangingConfigurations()) return;
         if (store.flag("vanish", false) && isFinishing()) burn(true, true, false, true, true);
         if (me.has("pass") && !picking && fileCallback == null) { closeSheets(); locked = true; page.setVisibility(View.INVISIBLE); }
+    }
+    void lockNow() {
+        if (me == null || !me.has("pass")) return;
+        closeSheets(); locked = true; page.setVisibility(View.INVISIBLE); // onResume kilit ekranını açar
     }
     @Override protected void onDestroy() {
         closeSheets();
@@ -263,9 +282,39 @@ abstract class BrowserActivity extends BaseActivity {
         tabCount.setText(String.valueOf(tabs.size()));
         Tab t = tab();
         if (t.url.isEmpty()) { showHome(); return; }
-        if (t.web == null) { t.web = createWeb(t); load(t); }
+        if (t.web == null) {
+            t.web = createWeb(t);
+            Bundle saved = t.state; t.state = null;
+            if (saved != null) siteRules(t, t.web, t.url);
+            if (saved == null || t.web.restoreState(saved) == null) load(t);
+        }
         show(t.web); t.web.onResume();
+        t.used = ++useCounter;
+        trimTabs();
         refreshBar(); progress.setVisibility(View.INVISIBLE);
+    }
+    private static final int LIVE_TABS = 5;
+    private long useCounter;
+    /** Bellek ve işlemci için en eski arka plan sekmeleri boşaltılır; açılınca geri yüklenir. */
+    private void trimTabs() {
+        while (true) {
+            int live = 0; Tab oldest = null;
+            for (int i = 0; i < tabs.size(); i++) {
+                Tab t = tabs.get(i);
+                if (t.web == null) continue;
+                live++;
+                if (i != current && t.offline == null && !t.editing && !t.popup && (oldest == null || t.used < oldest.used)) oldest = t;
+            }
+            if (live <= LIVE_TABS || oldest == null) return;
+            Bundle b = new Bundle();
+            oldest.state = oldest.web.saveState(b) == null ? null : b;
+            detach(oldest.web); oldest.web.destroy(); oldest.web = null;
+        }
+    }
+    private static String hostOf(String url) { String h = Uri.parse(url).getHost(); return h == null ? "" : h; }
+    private boolean adsOn(String pageHost) { return store.flag("adblock", true) && !store.flag("noads_" + pageHost, false); }
+    private static WebResourceResponse nothing() {
+        return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
     }
     /** Siteye özel JavaScript ve üçüncü taraf çerez ayarı. */
     private void siteRules(Tab t, WebView w, String url) {
@@ -380,6 +429,8 @@ abstract class BrowserActivity extends BaseActivity {
         applyAgent(w, t.desktop);
         applySettings(w);
         hookPage(t, w);
+        hookAds(t, w);
+        if (Build.VERSION.SDK_INT >= 26) w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
@@ -394,8 +445,17 @@ abstract class BrowserActivity extends BaseActivity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 t.requests++;
                 sniff(t, r.getUrl().toString(), r.getRequestHeaders());
-                if (!r.isForMainFrame() && store.flag("adblock", true) && !store.flag("noads_" + Uri.parse(t.url).getHost(), false) && AdBlock.blocked(r.getUrl().getHost()))
-                    return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                String host = r.getUrl().getHost();
+                if (r.isForMainFrame()) {
+                    // Tıklamayla açtırılan reklam penceresi kapatılır.
+                    if (t.popup && adsOn(t.opener) && AdBlock.blockedPopup(host)) {
+                        runOnUiThread(() -> { int i = tabs.indexOf(t); if (i >= 0) { closeTab(i); toast("Reklam penceresi engellendi"); } });
+                        return nothing();
+                    }
+                } else {
+                    String page = hostOf(t.url);
+                    if (adsOn(page) && AdBlock.blocked(host, page)) return nothing();
+                }
                 return null;
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap f) { t.editing = false; update(t, url); }
@@ -419,6 +479,7 @@ abstract class BrowserActivity extends BaseActivity {
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message result) {
                 if (store.flag("popups", false) || !gesture) return false;
                 Tab n = new Tab(); n.incognito = t.incognito; n.url = "about:blank"; n.title = "Yeni Sekme";
+                n.popup = true; n.opener = hostOf(t.url);
                 n.web = createWeb(n);
                 tabs.add(n); select(tabs.size() - 1);
                 ((WebView.WebViewTransport) result.obj).setWebView(n.web);
@@ -528,21 +589,37 @@ abstract class BrowserActivity extends BaseActivity {
         if (t.media.size() > 60) t.media.remove(t.media.size() - 1);
         if (isShown(t)) snifferButton.setImageTintList(ColorStateList.valueOf(Theme.ACCENT));
     }
-    private String snifferScript;
+    private String snifferScript, adScript;
+    private String asset(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[4096]; int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            return out.toString("UTF-8");
+        } catch (java.io.IOException e) { return null; }
+    }
+    /** Sayfadaki reklam kutularını ve sponsorlu sonuçları gizleyen betik. */
+    private void hookAds(Tab t, WebView w) {
+        if (!pageHookSupported() || t.offline != null) return;
+        if (adScript == null) adScript = asset("ads.js");
+        if (adScript == null) return;
+        Set<String> all = Collections.singleton("*");
+        WebViewCompat.addWebMessageListener(w, "sparkyAds", all, (view, message, origin, mainFrame, reply) -> {
+            String host = origin.getHost() == null ? "" : origin.getHost();
+            JSONObject o = Store.obj("on", adsOn(hostOf(t.url)));
+            if (o.optBoolean("on")) Store.set(o, "hide", new JSONArray(AdBlock.selectors(host)));
+            reply.postMessage(o.toString());
+        });
+        WebViewCompat.addDocumentStartJavaScript(w, adScript, all);
+    }
     static boolean pageHookSupported() {
         return WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
     }
     /** İkinci yakalama yolu: tüm çerçevelerde çalışan betik. Gelen mesajlar güvenilmez veri sayılır. */
     private void hookPage(Tab t, WebView w) {
         if (!pageHookSupported() || t.offline != null) return;
-        if (snifferScript == null) {
-            try (java.io.InputStream in = getAssets().open("sniffer.js")) {
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] b = new byte[4096]; int n;
-                while ((n = in.read(b)) > 0) out.write(b, 0, n);
-                snifferScript = out.toString("UTF-8");
-            } catch (java.io.IOException e) { return; }
-        }
+        if (snifferScript == null) snifferScript = asset("sniffer.js");
+        if (snifferScript == null) return;
         Set<String> all = Collections.singleton("*");
         WebViewCompat.addWebMessageListener(w, "sparkySniff", all, (view, message, origin, mainFrame, reply) -> {
             String data = message.getData();

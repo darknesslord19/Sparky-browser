@@ -225,7 +225,7 @@ public class MainActivity extends BrowserActivity {
             head.addView(icon(R.drawable.i_sniffer, th.text), lp(dp(20), dp(20), 0));
             TextView type = bold(m.type, 14); type.setPadding(dp(8), 0, dp(8), 0); head.addView(type);
             head.addView(oneLine(String.valueOf(android.text.format.DateUtils.getRelativeTimeSpanString(m.time, System.currentTimeMillis(), 1000)), 12, th.dim), lp(0, -2, 1));
-            head.addView(iconButton(R.drawable.i_play, "Oynat", v -> play(m)), lp(dp(42), dp(44), 0));
+            head.addView(iconButton(R.drawable.i_play, "Oynat", v -> choosePlayer(t, m)), lp(dp(42), dp(44), 0));
             head.addView(iconButton(R.drawable.i_copy, "Kopyala", v -> copy(m.url)), lp(dp(42), dp(44), 0));
             head.addView(iconButton(R.drawable.i_share, "Paylaş", v -> share(m.url)), lp(dp(42), dp(44), 0));
             head.addView(iconButton(R.drawable.i_download, "İndir", v -> downloadMedia(t, m)), lp(dp(42), dp(44), 0));
@@ -242,6 +242,19 @@ public class MainActivity extends BrowserActivity {
         sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
             iconButton(R.drawable.i_reload, "Listeyi yenile", v -> { closeSheets(); showSniffer(); }),
             iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); refreshBar(); closeSheets(); showSniffer(); }));
+    }
+    private static final int REQ_PLAYER = 40;
+    private void choosePlayer(Tab t, Media m) {
+        ask().setTitle("Nasıl oynatılsın?")
+            .setItems(new String[]{"Sparky Player", "Başka bir uygulamada"}, (d, i) -> { if (i == 0) playHere(t, m); else play(m); })
+            .setNegativeButton("Vazgeç", null).show();
+    }
+    private void playHere(Tab t, Media m) {
+        // Kendi oynatıcımız açılırken tarayıcı kilitlenmesin.
+        picking = true;
+        startActivityForResult(new Intent(this, PlayerActivity.class)
+            .putExtra("url", m.url).putExtra("type", m.type).putExtra("referer", m.referer).putExtra("agent", m.agent)
+            .putExtra("browser", myId).putExtra("incognito", t.incognito).putExtra("locked", me.has("pass")), REQ_PLAYER);
     }
     /** Harici oynatıcıda açar. Çerezler başka uygulamaya verilmez. */
     private void play(Media m) {
@@ -406,7 +419,7 @@ public class MainActivity extends BrowserActivity {
 
     /** Ad + ikon seçtirir; kaydedince ana ekrana simge eklemeyi önerir. */
     private void createBrowser() {
-        JSONObject draft = Store.newBrowser(Store.newId(), "", Avatar.EMOJI[1], Avatar.COLORS[0]);
+        JSONObject draft = Store.newBrowser(Store.newId(), "", "b1", Avatar.BLACK);
         EditText name = field("Tarayıcı adı", "", PLAIN);
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
         Dialog[] open = new Dialog[1];
@@ -440,39 +453,45 @@ public class MainActivity extends BrowserActivity {
         if (name != null) cardField(l, R.drawable.i_edit, name);
 
         l.addView(label("Simge", 14, th.dim), margins(-1, -2, 24, 8, 16, 0));
-        LinearLayout emojiCard = card(l);
+        LinearLayout iconCard = card(l);
         GridLayout g = new GridLayout(this); g.setColumnCount(6); g.setPadding(dp(6), dp(8), dp(6), dp(8));
         int cell = (width - dp(44)) / 6;
-        List<TextView> emojiViews = new ArrayList<>();
+        List<ImageView> iconViews = new ArrayList<>();
         List<View> colorViews = new ArrayList<>();
         Runnable refresh = () -> {
             preview.setImageBitmap(Avatar.rounded(this, draft, dp(84)));
             boolean image = !draft.optString("image").isEmpty();
-            for (int i = 0; i < emojiViews.size(); i++) {
-                android.graphics.drawable.GradientDrawable bg = round(th.bg, dp(16));
-                if (!image && Avatar.EMOJI[i].equals(draft.optString("avatar"))) bg.setStroke(dp(2), Theme.ACCENT);
-                emojiViews.get(i).setBackground(bg);
+            for (int i = 0; i < iconViews.size(); i++) {
+                boolean on = !image && Avatar.ICONS[i].equals(Avatar.iconOf(draft));
+                iconViews.get(i).setBackground(round(on ? th.text : th.bg, dp(15)));
+                iconViews.get(i).setImageTintList(ColorStateList.valueOf(on ? th.bg : th.text));
             }
             for (int i = 0; i < colorViews.size(); i++) {
                 android.graphics.drawable.GradientDrawable dot = round(Avatar.COLORS[i], dp(16));
-                if (!image && Avatar.COLORS[i] == draft.optInt("color")) dot.setStroke(dp(3), th.text);
+                boolean on = !image && Avatar.COLORS[i] == Avatar.colorOf(draft);
+                dot.setStroke(dp(on ? 3 : 1), on ? Theme.ACCENT : 0x66888888);
                 colorViews.get(i).setBackground(dot);
             }
         };
-        for (String e : Avatar.EMOJI) {
-            TextView t = label(e, 23, th.text); t.setGravity(Gravity.CENTER);
-            t.setOnClickListener(v -> { Store.set(draft, "avatar", e); draft.remove("image"); refresh.run(); });
-            emojiViews.add(t);
-            FrameLayout f = new FrameLayout(this); f.addView(t, new FrameLayout.LayoutParams(cell - dp(8), dp(46), Gravity.CENTER));
+        for (String id : Avatar.ICONS) {
+            ImageView t = icon(Avatar.drawable(id), th.text);
+            int pad = dp(id.startsWith("a") ? 7 : 11); t.setPadding(pad, pad, pad, pad);
+            t.setContentDescription("Simge " + id);
+            t.setOnClickListener(v -> {
+                // Eski kayıtta renk geçersizse siyaha sabitlenir.
+                Store.set(draft, "color", Avatar.colorOf(draft)); Store.set(draft, "avatar", id); draft.remove("image"); refresh.run();
+            });
+            iconViews.add(t);
+            FrameLayout f = new FrameLayout(this); f.addView(t, new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER));
             g.addView(f, new ViewGroup.LayoutParams(cell, dp(54)));
         }
-        emojiCard.addView(g);
+        iconCard.addView(g);
 
         l.addView(label("İkon rengi", 14, th.dim), margins(-1, -2, 24, 8, 16, 0));
         LinearLayout colors = card(l); colors.setOrientation(LinearLayout.HORIZONTAL); colors.setPadding(dp(6), dp(8), dp(6), dp(8));
         for (int c : Avatar.COLORS) {
             View dot = new View(this); dot.setContentDescription("İkon rengi");
-            dot.setOnClickListener(v -> { Store.set(draft, "color", c); draft.remove("image"); refresh.run(); });
+            dot.setOnClickListener(v -> { Store.set(draft, "avatar", Avatar.iconOf(draft)); Store.set(draft, "color", c); draft.remove("image"); refresh.run(); });
             colorViews.add(dot);
             FrameLayout f = new FrameLayout(this); f.addView(dot, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
             colors.addView(f, lp(0, dp(44), 1));
@@ -488,6 +507,12 @@ public class MainActivity extends BrowserActivity {
         catch (ActivityNotFoundException e) { picking = false; toast("Resim seçici bulunamadı"); }
     }
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_PLAYER) {
+            picking = false;
+            // Parolalı tarayıcıda oynatıcıdan ayrılındıysa yeniden kilitle.
+            if (res == PlayerActivity.LEFT) lockNow();
+            return;
+        }
         if (req != REQ_IMAGE) { super.onActivityResult(req, res, data); return; }
         picking = false;
         if (res != RESULT_OK || data == null || data.getData() == null || imagePicked == null) return;
@@ -633,7 +658,13 @@ public class MainActivity extends BrowserActivity {
         LinearLayout s = section(l, R.drawable.i_shield, "Mahremiyet");
         s.addView(item(0, "Verileri temizle", "Bu tarayıcının verilerini sil", null, v -> { closeSheets(); showBurn(); }));
         toggle(s, "vanish", false, "Kaybolma modu", "Tarayıcıyı kapatınca geçmiş, çerez ve site verilerini sil");
-        toggle(s, "adblock", true, "Reklam engelleme", "Bilinen reklam ve izleyici adreslerini engelle (temel liste)");
+        toggle(s, "adblock", true, "Reklam engelleme", "Reklamları, izleyicileri ve sponsorlu kutuları engelle");
+        long when = AdBlock.updatedAt(this);
+        s.addView(item(0, "Filtre listelerini güncelle", AdBlock.ruleCount() + " alan adı kuralı • " + (when == 0 ? "listeler henüz inmedi"
+                : android.text.format.DateUtils.getRelativeTimeSpanString(when, System.currentTimeMillis(), 60000)), null, v -> {
+            toast("Listeler indiriliyor…");
+            AdBlock.refresh(this, true, () -> toast(AdBlock.ruleCount() + " alan adı kuralı yüklü"));
+        }));
         s = section(l, R.drawable.i_search, "Arama motoru");
         s.addView(item(0, "Arama motoru", engineName(), null, v -> ask().setTitle("Arama motoru").setItems(ENGINES, (d, i) -> {
             store.setText("engine", ENGINE_URLS[i]); closeSheets(); toast(ENGINES[i] + " seçildi"); refreshEngine();
@@ -746,7 +777,7 @@ public class MainActivity extends BrowserActivity {
     @Override void showPrivacy() {
         boolean on = store.flag("adblock", true);
         ask().setTitle("Reklam engelleme: " + (on ? "Açık" : "Kapalı"))
-            .setMessage("Bu bir VPN değildir; IP adresini gizlemez. Yalnızca bilinen reklam ve izleyici adreslerini engeller.")
+            .setMessage("Bu bir VPN değildir; IP adresini gizlemez. Bilinen reklam ve izleyicileri engeller, sponsorlu kutuları gizler.")
             .setPositiveButton(on ? "Kapat" : "Aç", (d, w) -> { store.setFlag("adblock", !on); reload(); })
             .setNegativeButton("Vazgeç", null).show();
     }

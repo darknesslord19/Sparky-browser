@@ -22,5 +22,7 @@
             android:documentLaunchMode="intoExisting" android:maxRecents="30" android:autoRemoveFromRecents="false"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <activity android:name=".PlayerActivity" android:exported="false" android:theme="@style/AppTheme.Dark"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode" />
     </application>
 </manifest>

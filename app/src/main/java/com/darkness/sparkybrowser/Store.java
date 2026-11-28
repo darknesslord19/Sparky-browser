@@ -18,7 +18,7 @@ final class Store {
     private final SharedPreferences p;
     Store(Context c) {
         p = c.getSharedPreferences("sparky", Context.MODE_PRIVATE);
-        if (browsers().length() == 0) save("browsers", new JSONArray().put(newBrowser("main", "Sparky", "⚡", Theme.ACCENT)));
+        if (browsers().length() == 0) save("browsers", new JSONArray().put(newBrowser("main", "Sparky", "a4", Avatar.BLACK)));
     }
     static JSONObject newBrowser(String id, String name, String avatar, int color) {
         return obj("id", id, "name", name, "avatar", avatar, "color", color);
