@@ -65,8 +65,8 @@ final class Ui {
             icon = new ImageView(c); icon.setImageResource(res);
             icon.setDuplicateParentStateEnabled(true);
             StateListDrawable bg = new StateListDrawable();
-            GradientDrawable on = round(Color.WHITE, dp(c, diameter / 2f));
-            GradientDrawable off = round(0x24FFFFFF, dp(c, diameter / 2f)); off.setStroke(dp(c, 1), 0x33FFFFFF);
+            GradientDrawable on = round(Color.WHITE, 0); on.setShape(GradientDrawable.OVAL);
+            GradientDrawable off = round(0x24FFFFFF, 0); off.setShape(GradientDrawable.OVAL); off.setStroke(dp(c, 1), 0x33FFFFFF);
             bg.addState(new int[]{android.R.attr.state_focused}, on);
             bg.addState(new int[]{android.R.attr.state_pressed}, on);
             bg.addState(new int[0], off);
@@ -78,8 +78,10 @@ final class Ui {
             icon.setPadding(pad, pad, pad, pad);
             FrameLayout holder = new FrameLayout(c); holder.setDuplicateParentStateEnabled(true);
             holder.addView(icon, new FrameLayout.LayoutParams(dp(c, diameter), dp(c, diameter), Gravity.CENTER));
-            // Farklı boydaki düğmelerin merkezleri aynı hizada kalır.
-            view.addView(holder, new LinearLayout.LayoutParams(-1, dp(c, 66)));
+            // Farklı boydaki düğmelerin merkezleri aynı hizada kalır. Seçili düğme %10 büyüdüğü için
+            // alan en büyük düğmeden (66 dp) yüksek olmalı, yoksa daire üstten ve alttan kesilir.
+            holder.setClipChildren(false); view.setClipChildren(false);
+            view.addView(holder, new LinearLayout.LayoutParams(-1, dp(c, 78)));
             caption = line(text(c, name, 12, 0xFFB4B4BC)); caption.setGravity(Gravity.CENTER); caption.setPadding(0, dp(c, 4), 0, 0);
             view.addView(caption, new LinearLayout.LayoutParams(-1, -2));
             view.setOnFocusChangeListener((v, focused) -> {

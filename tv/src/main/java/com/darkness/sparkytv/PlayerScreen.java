@@ -80,7 +80,7 @@ final class PlayerScreen {
 
         info = column();
         info.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF2000000, 0xCC000000, 0}));
-        info.setPadding(dp(38), dp(56), dp(38), dp(16));
+        info.setPadding(dp(38), dp(50), dp(38), dp(12));
         LinearLayout head = new LinearLayout(activity); head.setGravity(Gravity.CENTER_VERTICAL);
         number = Ui.bold(activity, "", 34); number.setPadding(0, 0, dp(16), 0); head.addView(number);
         LinearLayout names = column();
@@ -112,6 +112,8 @@ final class PlayerScreen {
         forwardButton = addControl(centerGroup, R.drawable.pl_fwd, "10 sn ileri", 52, () -> seek(10000));
         favoriteButton = addControl(rightGroup, R.drawable.pl_star, "Favori", 50, this::toggleFavorite);
         addControl(rightGroup, R.drawable.pl_options, "Seçenekler", 50, this::showOptions);
+        // Büyüyen seçili düğme satır sınırında kesilmesin.
+        for (ViewGroup g : new ViewGroup[]{info, controls, leftGroup, centerGroup, rightGroup}) g.setClipChildren(false);
         controls.addView(leftGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.LEFT));
         controls.addView(centerGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL));
         controls.addView(rightGroup, new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT));
