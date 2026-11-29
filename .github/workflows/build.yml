@@ -14,6 +14,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - run: sh test/run.sh
       - run: gradle --no-daemon :app:assembleRelease
       - name: Imzala
         run: |

@@ -60,7 +60,7 @@ final class Store {
         for (int i = 0; i < a.length(); i++) if (!id.equals(a.optJSONObject(i).optString("id"))) out.put(a.opt(i));
         save("browsers", out);
         SharedPreferences.Editor e = p.edit();
-        for (String k : new String[]{"bm_", "hist_", "tabs_", "dial_", "dl_", "off_", "closed_"}) e.remove(k + id);
+        for (String k : new String[]{"bm_", "hist_", "tabs_", "dial_", "dl_", "off_", "closed_", "links_", "cats_", "film_"}) e.remove(k + id);
         e.apply();
     }
     boolean has(String k) { return p.contains(k); }

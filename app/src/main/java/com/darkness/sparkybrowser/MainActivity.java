@@ -32,10 +32,12 @@ public class MainActivity extends BrowserActivity {
     private static final int REQ_IMAGE = 10;
     private Consumer<String> imagePicked;
     private Dialog lockDialog;
+    private LinkList linkList;
+    private LinkList links() { return linkList == null ? linkList = new LinkList(this) : linkList; }
 
     // ---------- Menü ----------
     @Override void showMenu() { showMenu(false); }
-    private void showMenu(boolean all) {
+    void showMenu(boolean all) {
         LinearLayout body = column();
         LinearLayout head = line(); head.setPadding(dp(20), dp(18), dp(14), dp(16));
         head.addView(avatar(me, 62));
@@ -66,7 +68,8 @@ public class MainActivity extends BrowserActivity {
                 tool(R.drawable.i_print, "Yazdır", true, () -> print(t)),
                 tool(R.drawable.i_textsize, "Yazı boyutu", true, this::showTextSize),
                 tool(R.drawable.i_prank, "Düzenle ve şaka yap", t.editing, () -> editPage(t)),
-                tool(R.drawable.i_share, "Paylaş", true, () -> share(t.url))));
+                tool(R.drawable.i_share, "Paylaş", true, () -> share(t.url)),
+                linkTool()));
             else items.add(tool(R.drawable.i_daha, "Daha", true, () -> showMenu(true)));
             body.addView(tools(items.toArray(new View[0])));
         } else {
@@ -74,6 +77,8 @@ public class MainActivity extends BrowserActivity {
                 tile(R.drawable.i_browsers, "Browser++", this::showBrowsers),
                 tile(R.drawable.i_incognito, "Gizli sekme", () -> addTab("", true)),
                 tile(R.drawable.i_heart, "Varsayılan yap", this::makeDefault)));
+            int saved = links().count();
+            body.addView(tiles(1, wide(R.drawable.i_link, saved == 0 ? "Link listem" : "Link listem (" + saved + ")", () -> links().show())));
         }
         body.addView(divider());
         body.addView(tiles(2,
@@ -95,6 +100,25 @@ public class MainActivity extends BrowserActivity {
         sheet(null, null, body);
     }
     private void then(Runnable r) { closeSheets(); r.run(); }
+    /** Vurgulu "Link listem" düğmesi; köşesinde listedeki link sayısı. */
+    private View linkTool() {
+        LinearLayout l = (LinearLayout) tool(R.drawable.i_link, "Link listem", true, () -> links().show());
+        View image = l.getChildAt(0);
+        l.removeViewAt(0);
+        image.setBackground(round(th.text, dp(20)));
+        ((ImageView) image).setImageTintList(ColorStateList.valueOf(th.bg));
+        FrameLayout f = new FrameLayout(this);
+        f.addView(image, new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER));
+        int n = links().count();
+        if (n > 0) {
+            TextView badge = label(String.valueOf(n), 11, Color.WHITE); badge.setGravity(Gravity.CENTER);
+            badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); badge.setBackground(round(Theme.ACCENT, dp(10)));
+            badge.setMinWidth(dp(20)); badge.setPadding(dp(5), 0, dp(5), 0);
+            f.addView(badge, new FrameLayout.LayoutParams(-2, dp(20), Gravity.TOP | Gravity.END));
+        }
+        l.addView(f, 0, lp(dp(62), dp(58), 0));
+        return l;
+    }
     private ImageView avatar(JSONObject b, int size) {
         ImageView i = new ImageView(this); i.setImageBitmap(Avatar.rounded(this, b, dp(size)));
         i.setLayoutParams(lp(dp(size), dp(size), 0)); return i;
@@ -446,12 +470,16 @@ public class MainActivity extends BrowserActivity {
             c.setBackground(background); c.setPadding(dp(14), dp(6), dp(6), dp(14));
             LinearLayout head = line();
             head.addView(icon(R.drawable.i_sniffer, th.text), lp(dp(20), dp(20), 0));
-            TextView type = bold(m.type, 14); type.setPadding(dp(8), 0, dp(8), 0); head.addView(type);
-            head.addView(oneLine(String.valueOf(android.text.format.DateUtils.getRelativeTimeSpanString(m.time, System.currentTimeMillis(), 1000)), 12, th.dim), lp(0, -2, 1));
-            head.addView(iconButton(R.drawable.i_play, "Oynat", v -> choosePlayer(t, m)), lp(dp(42), dp(44), 0));
-            head.addView(iconButton(R.drawable.i_copy, "Kopyala", v -> copy(m.url)), lp(dp(42), dp(44), 0));
-            head.addView(iconButton(R.drawable.i_share, "Paylaş", v -> share(m.url)), lp(dp(42), dp(44), 0));
-            head.addView(iconButton(R.drawable.i_download, "İndir", v -> downloadMedia(t, m)), lp(dp(42), dp(44), 0));
+            LinearLayout when = column(); when.setPadding(dp(8), 0, dp(4), 0);
+            TextView type = bold(m.type, 14); type.setSingleLine(true); when.addView(type);
+            when.addView(oneLine(String.valueOf(android.text.format.DateUtils.getRelativeTimeSpanString(m.time, System.currentTimeMillis(), 1000)), 11, th.dim));
+            head.addView(when, lp(0, -2, 1));
+            head.addView(headButton(R.drawable.i_play, "Oynat", v -> choosePlayer(t, m)), lp(dp(38), dp(44), 0));
+            head.addView(headButton(R.drawable.i_copy, "Kopyala", v -> copy(m.url)), lp(dp(38), dp(44), 0));
+            head.addView(headButton(R.drawable.i_share, "Paylaş", v -> share(m.url)), lp(dp(38), dp(44), 0));
+            head.addView(headButton(R.drawable.i_download, "İndir", v -> downloadMedia(t, m)), lp(dp(38), dp(44), 0));
+            String suffix = kind == StreamInfo.Kind.VIDEO ? " • görüntü" : kind == StreamInfo.Kind.AUDIO ? " • ses" : "";
+            head.addView(links().button(t, m, suffix), lp(dp(38), dp(44), 0));
             c.addView(head);
             String detail = describe(t, m);
             TextView what = bold((best ? "★ Önerilen • " : "") + name, 15);
@@ -462,6 +490,10 @@ public class MainActivity extends BrowserActivity {
             u.setPadding(0, dp(4), dp(8), 0); c.addView(u);
             cards.addView(c, margins(-1, -2, 0, 0, 0, 12));
         }
+    }
+
+    private ImageView headButton(int res, String description, View.OnClickListener click) {
+        ImageView i = iconButton(res, description, click); i.setPadding(dp(8), dp(10), dp(8), dp(10)); return i;
     }
 
     @Override void showSniffer() {
@@ -483,7 +515,7 @@ public class MainActivity extends BrowserActivity {
         for (Media m : new ArrayList<>(t.media)) inspect(t, m, () -> { if (shown.isShowing()) fill[0].run(); });
     }
     private static final int REQ_PLAYER = 40;
-    private void choosePlayer(Tab t, Media m) {
+    void choosePlayer(Tab t, Media m) {
         ask().setTitle("Nasıl oynatılsın?")
             .setItems(new String[]{"Sparky Player", "Başka bir uygulamada"}, (d, i) -> { if (i == 0) playHere(t, m); else play(m); })
             .setNegativeButton("Vazgeç", null).show();
@@ -864,6 +896,7 @@ public class MainActivity extends BrowserActivity {
     }
     @Override protected void onDestroy() {
         if (lockDialog != null) lockDialog.dismiss();
+        if (linkList != null) linkList.close();
         super.onDestroy();
     }
 

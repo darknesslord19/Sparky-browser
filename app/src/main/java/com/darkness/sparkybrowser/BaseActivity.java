@@ -88,6 +88,36 @@ abstract class BaseActivity extends Activity {
         d.show();
         return d;
     }
+    /** Sabit başlık ve alt bölümlü panel. height: 0 içerik kadar, -2 içerikle birlikte büyür. closeSheets() ile kapanır. */
+    Dialog panel(View head, View body, View foot, int height) {
+        Dialog d = new Dialog(this, th.dark ? android.R.style.Theme_Material_Dialog_NoActionBar : android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        LinearLayout box = column();
+        GradientDrawable bg = new GradientDrawable(); bg.setColor(th.bg); bg.setStroke(dp(1), th.line);
+        float r = dp(28); bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        box.setBackground(bg);
+        if (head != null) box.addView(head);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(body);
+        box.addView(sv, height == -2 ? lp(-1, -2, 0) : lp(-1, 0, 1));
+        if (foot != null) box.addView(foot);
+        int max = (int) (getResources().getDisplayMetrics().heightPixels * 0.88f);
+        if (height == 0) {
+            box.measure(View.MeasureSpec.makeMeasureSpec(getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            height = Math.min(box.getMeasuredHeight() + dp(8), max);
+        }
+        d.setContentView(box);
+        Window w = d.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.getDecorView().setPadding(0, 0, 0, 0);
+        w.setGravity(Gravity.BOTTOM);
+        w.setLayout(-1, height);
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        sheets.add(d);
+        d.setOnDismissListener(x -> sheets.remove(d));
+        d.show();
+        return d;
+    }
     void closeSheets() { for (Dialog d : new ArrayList<>(sheets)) d.dismiss(); }
     /** Simge + başlık (+ açıklama) satırı. */
     LinearLayout item(int iconRes, String title, String sub, View end, View.OnClickListener click) {
