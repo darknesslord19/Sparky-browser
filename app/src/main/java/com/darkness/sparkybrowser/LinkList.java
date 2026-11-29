@@ -34,6 +34,7 @@ final class LinkList {
 
     private final MainActivity a;
     private final Tv tv;
+    private final TvRemote remote;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private final Set<String> selected = new HashSet<>();
@@ -46,8 +47,8 @@ final class LinkList {
     private LinearLayout body;
     private TextView countText, allButton, sendButton;
 
-    LinkList(MainActivity activity) { a = activity; tv = new Tv(activity); }
-    void close() { tv.stopSearch(); background.shutdown(); }
+    LinkList(MainActivity activity) { a = activity; tv = new Tv(activity); remote = new TvRemote(activity, tv); }
+    void close() { tv.stopSearch(); background.shutdown(); remote.close(); }
 
     // ---------- Depolama ----------
     private JSONArray items() { return a.store.list("links_" + a.myId); }
@@ -214,8 +215,18 @@ final class LinkList {
         connection.setBackground(a.round(a.th.card, a.dp(14))); connection.setPadding(a.dp(13), a.dp(12), a.dp(13), a.dp(12));
         View led = new View(a); led.setBackground(a.round(tv.paired() ? 0xFF22C55E : 0xFF8A8D96, a.dp(5)));
         connection.addView(led, a.margins(a.dp(9), a.dp(9), 0, 0, 10, 0));
-        connection.addView(a.label(tv.paired() ? tv.name() + " eşleşti • aktarırken aynı Wi‑Fi'de olun" : "Sparky TV bağlı değil. Bağlanmak için dokun", 13, a.th.text),
+        connection.addView(a.label(tv.paired() ? tv.name() + " eşleşti\nAynı Wi‑Fi'de olun" : "Sparky TV bağlı değil. Bağlanmak için dokun", 13, a.th.text),
             BaseActivity.lp(0, -2, 1));
+        if (tv.paired()) {
+            LinearLayout open = a.line(); open.setBackground(a.round(a.th.text, a.dp(18)));
+            open.setPadding(a.dp(12), a.dp(8), a.dp(14), a.dp(8));
+            open.addView(a.icon(R.drawable.rc_remote, a.th.bg), a.margins(a.dp(20), a.dp(20), 0, 0, 6, 0));
+            TextView word = a.label("Kumanda", 13, a.th.bg); word.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            open.addView(word);
+            open.setContentDescription("TV kumandası");
+            open.setOnClickListener(v -> remote.show());
+            connection.addView(open, a.margins(-2, -2, 8, 0, 0, 0));
+        }
         connection.setOnClickListener(v -> {
             if (!tv.paired()) pairing();
             else if (!sending) a.ask().setTitle(tv.name()).setMessage("Bu TV ile eşleşme kaldırılsın mı? Aktarmak için yeniden kod girmen gerekir.")
