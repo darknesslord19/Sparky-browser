@@ -44,6 +44,8 @@ final class PlayerScreen {
     private final ListView panelList;
 
     private ExoPlayer player;
+    private int level = 100;
+    private boolean silenced;
     private List<Library.Item> queue = new ArrayList<>();
     private int index, retries, sleep;
     private boolean forcedHls, wantsPlay = true;
@@ -222,6 +224,7 @@ final class PlayerScreen {
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) { describe(); }
             @Override public void onPlayerError(PlaybackException e) { failed(e); }
         });
+        applyLevel();
         view.setPlayer(player);
         view.setResizeMode(RESIZE_MODES[Math.min(library.number("resize"), 2)]);
     }
@@ -283,6 +286,24 @@ final class PlayerScreen {
         if (seekable()) player.seekTo(Math.max(0, Math.min(player.getDuration(), player.getCurrentPosition() + by)));
         describe();
     }
+    // ---------- Telefon kumandası ----------
+    /** Sarılabiliyorsa toplam süre, değilse 0. */
+    long duration() { return seekable() ? player.getDuration() : 0; }
+    long position() { return seekable() ? Math.max(0, player.getCurrentPosition()) : 0; }
+    boolean isLive() { return live(); }
+    void seekTo(long ms) {
+        if (!seekable()) return;
+        player.seekTo(Math.max(0, Math.min(player.getDuration(), ms)));
+        showInfo(true);
+        describe();
+    }
+    /** Sistem sesi değiştirilemeyen cihazlarda yalnızca oynatıcının sesi ayarlanır. */
+    int level() { return level; }
+    boolean silenced() { return silenced; }
+    void changeLevel(int step) { level = Math.max(0, Math.min(100, level + step)); silenced = false; applyLevel(); }
+    void toggleSilence() { silenced = !silenced; applyLevel(); }
+    private void applyLevel() { if (player != null) player.setVolume(silenced ? 0 : level / 100f); }
+
     private void toggleFavorite() {
         if (current() == null) return;
         activity.toast(library.toggleFavorite(current()) ? "Favorilere eklendi" : "Favorilerden çıkarıldı");

@@ -3,6 +3,7 @@ package com.darkness.sparkytv;
 import android.graphics.drawable.GradientDrawable;
 import android.app.Activity;
 import android.content.Context;
+import android.media.AudioManager;
 import android.graphics.Color;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -18,6 +19,8 @@ import java.net.SocketException;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -186,13 +189,48 @@ public class MainActivity extends Activity implements Server.App {
             main.post(() -> remote(body.trim()));
             return "{}";
         }
-        if (path.equals("/status")) return new JSONObject().put("playing", playingName).toString();
+        if (path.equals("/status")) {
+            // Oynatıcı yalnızca ana iş parçacığından okunabilir.
+            FutureTask<String> task = new FutureTask<>(this::statusJson);
+            main.post(task);
+            return task.get(2, TimeUnit.SECONDS);
+        }
         throw new JSONException("bilinmeyen istek");
     }
     private volatile String playingName = "";
 
+    private String statusJson() throws JSONException {
+        boolean watching = started && screen == Screen.PLAYER;
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        boolean fixed = audio.isVolumeFixed();
+        int max = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        return new JSONObject().put("playing", playingName)
+            .put("position", watching ? player.position() : 0).put("duration", watching ? player.duration() : 0)
+            .put("live", watching && player.isLive()).put("watching", watching)
+            .put("volume", fixed ? player.level() : Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max))
+            .put("muted", fixed ? player.silenced() : audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            .put("appVolume", fixed).toString();
+    }
+    /** direction: AudioManager.ADJUST_RAISE, ADJUST_LOWER veya ADJUST_TOGGLE_MUTE. */
+    private void changeVolume(int direction) {
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (!audio.isVolumeFixed()) {
+            try { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI); }
+            catch (SecurityException e) { toast("Bu TV'de ses buradan değiştirilemiyor"); }
+            return;
+        }
+        if (direction == AudioManager.ADJUST_TOGGLE_MUTE) player.toggleSilence();
+        else player.changeLevel(direction == AudioManager.ADJUST_RAISE ? 10 : -10);
+        toast(player.silenced() ? "Uygulama sesi kapalı" : "Uygulama sesi %" + player.level());
+    }
+
     private void remote(String k) {
         if (!started) return;
+        long target = Commands.seekTarget(k);
+        if (target >= 0) { if (screen == Screen.PLAYER) player.seekTo(target); return; }
+        if (k.equals("volup")) { changeVolume(AudioManager.ADJUST_RAISE); return; }
+        if (k.equals("voldown")) { changeVolume(AudioManager.ADJUST_LOWER); return; }
+        if (k.equals("mute")) { changeVolume(AudioManager.ADJUST_TOGGLE_MUTE); return; }
         int code;
         switch (k) {
             case "up": code = KeyEvent.KEYCODE_DPAD_UP; break;
@@ -207,6 +245,8 @@ public class MainActivity extends Activity implements Server.App {
             case "chup": code = KeyEvent.KEYCODE_CHANNEL_UP; break;
             case "chdown": code = KeyEvent.KEYCODE_CHANNEL_DOWN; break;
             case "play": code = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+            case "rew": code = KeyEvent.KEYCODE_MEDIA_REWIND; break;
+            case "ffw": code = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD; break;
             default: return;
         }
         if (getCurrentFocus() == null) focusDefault();
