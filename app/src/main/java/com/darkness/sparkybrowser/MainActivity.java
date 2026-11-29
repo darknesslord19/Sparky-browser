@@ -77,8 +77,6 @@ public class MainActivity extends BrowserActivity {
                 tile(R.drawable.i_browsers, "Browser++", this::showBrowsers),
                 tile(R.drawable.i_incognito, "Gizli sekme", () -> addTab("", true)),
                 tile(R.drawable.i_heart, "Varsayılan yap", this::makeDefault)));
-            int saved = links().count();
-            body.addView(tiles(1, wide(R.drawable.i_link, saved == 0 ? "Link listem" : "Link listem (" + saved + ")", () -> links().show())));
         }
         body.addView(divider());
         body.addView(tiles(2,
@@ -91,7 +89,7 @@ public class MainActivity extends BrowserActivity {
         bar.addView(circle(R.drawable.i_settings, "Ayarlar", () -> showSettings()), lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_fire, "Hızlı yakma", () -> showBurn()), lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_palette, "Tema", () -> showThemes()), lp(0, dp(52), 1));
-        bar.addView(new View(this), lp(0, 1, 1.4f));
+        bar.addView(linkCircle(), lp(0, dp(52), 1));
         View fw = circle(R.drawable.i_forward, "İleri", this::forward); fw.setAlpha(canForward() ? 1f : 0.35f);
         bar.addView(fw, lp(0, dp(52), 1));
         bar.addView(circle(R.drawable.i_reload, "Yenile", this::reload), lp(0, dp(52), 1));
@@ -100,6 +98,25 @@ public class MainActivity extends BrowserActivity {
         sheet(null, null, body);
     }
     private void then(Runnable r) { closeSheets(); r.run(); }
+    /** Alt çubuktaki "Link listem" düğmesi. */
+    private View linkCircle() {
+        int n = links().count();
+        FrameLayout f = (FrameLayout) circle(R.drawable.i_link, n == 0 ? "Link listem" : "Link listem, " + n + " link", () -> links().show());
+        if (n > 0) {
+            TextView badge = countBadge(n);
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-2, dp(17), Gravity.CENTER);
+            // 46 dp'lik dairenin sağ üst köşesi.
+            badge.setTranslationX(dp(16)); badge.setTranslationY(-dp(16));
+            f.addView(badge, p);
+        }
+        return f;
+    }
+    private TextView countBadge(int n) {
+        TextView badge = label(String.valueOf(n), 11, Color.WHITE); badge.setGravity(Gravity.CENTER);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); badge.setBackground(round(Theme.ACCENT, dp(10)));
+        badge.setIncludeFontPadding(false); badge.setMinWidth(dp(17)); badge.setPadding(dp(4), 0, dp(4), 0);
+        return badge;
+    }
     /** Vurgulu "Link listem" düğmesi; köşesinde listedeki link sayısı. */
     private View linkTool() {
         LinearLayout l = (LinearLayout) tool(R.drawable.i_link, "Link listem", true, () -> links().show());
