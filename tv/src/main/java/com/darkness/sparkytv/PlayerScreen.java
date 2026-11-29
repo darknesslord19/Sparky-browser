@@ -51,6 +51,9 @@ final class PlayerScreen {
     private boolean forcedHls, wantsPlay = true;
     private String panelKind, digits = "";
     private long resumeAt;
+    /** Oynatıcıda yüklü olan adres; konum bunun adına kaydedilir. */
+    private String loadedUrl;
+    private int ticks;
 
     private final Runnable hide = () -> showInfo(false);
     private final Runnable retry = () -> start(false);
@@ -61,8 +64,9 @@ final class PlayerScreen {
         if (n >= 1 && n <= queue.size()) open(n - 1);
     };
     private final Runnable sleepNow = () -> { sleep = 0; wantsPlay = false; if (player != null) player.pause(); showInfo(true); };
+    private final Runnable continueResume = () -> { if ("resume".equals(panelKind)) { closePanel(); showInfo(true); } };
     private final Runnable tick = new Runnable() {
-        @Override public void run() { describe(); handler.postDelayed(this, 1000); }
+        @Override public void run() { describe(); if (++ticks % 10 == 0) remember(); handler.postDelayed(this, 1000); }
     };
 
     PlayerScreen(MainActivity activity, Library library) {
@@ -168,14 +172,36 @@ final class PlayerScreen {
         open(at);
     }
     private void open(int at) {
+        remember();
         index = (at % queue.size() + queue.size()) % queue.size();
         retries = 0; forcedHls = false; resumeAt = 0; wantsPlay = true;
         library.watched(current());
         activity.playing(current().name);
         library.setText("last", current().url);
         closePanel();
+        long saved = library.resumePosition(current().url);
+        resumeAt = saved; wantsPlay = saved == 0;
         start(true);
-        showInfo(true);
+        if (saved > 0) askResume(saved); else showInfo(true);
+    }
+    /** Seçim yapılmazsa bir süre sonra kaldığı yerden sürer. */
+    private void askResume(long saved) {
+        Ui.Rows rows = new Ui.Rows(activity, 17);
+        rows.add("Devam et", clock(saved));
+        rows.add("Baştan başlat", "");
+        openPanel("resume", "Kaldığın yer", rows, 0, true, (a, v, i, id) -> {
+            if (i == 1) {
+                library.forgetPosition(current().url);
+                resumeAt = 0;
+                if (player != null) player.seekTo(0);
+            }
+            closePanel();
+            showInfo(true);
+        });
+        handler.postDelayed(continueResume, 15000);
+    }
+    private void remember() {
+        if (loadedUrl != null && seekable()) library.rememberPosition(loadedUrl, player.getCurrentPosition(), player.getDuration());
     }
     private void start(boolean fresh) {
         handler.removeCallbacks(retry);
@@ -191,6 +217,7 @@ final class PlayerScreen {
         MediaItem.Builder media = new MediaItem.Builder().setUri(item.url);
         if (forcedHls || item.hls || item.url.toLowerCase(Locale.ROOT).contains(".m3u8")) media.setMimeType(MimeTypes.APPLICATION_M3U8);
         if (fresh) player.setTrackSelectionParameters(preferred());
+        loadedUrl = item.url;
         player.setMediaSource(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(activity, http)).createMediaSource(media.build()));
         if (resumeAt > 0) player.seekTo(resumeAt);
         player.prepare();
@@ -219,9 +246,10 @@ final class PlayerScreen {
             @Override public void onPlaybackStateChanged(int state) {
                 spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (state == Player.STATE_READY) retries = 0;
+                if (state == Player.STATE_ENDED) remember();
                 describe();
             }
-            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { describe(); }
+            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { if (!play) remember(); describe(); }
             @Override public void onPlayerError(PlaybackException e) { failed(e); }
         });
         applyLevel();
@@ -230,6 +258,8 @@ final class PlayerScreen {
     }
     private void failed(PlaybackException e) {
         spinner.setVisibility(View.GONE);
+        // Yeniden deneme filmi başa sarmasın.
+        if (!live() && player.getCurrentPosition() > 0) resumeAt = player.getCurrentPosition();
         if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player.seekToDefaultPosition(); player.prepare(); return; }
         // Uzantısız HLS adresleri ilk denemede tanınmayabilir.
         if (!forcedHls && (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
@@ -293,6 +323,7 @@ final class PlayerScreen {
     boolean isLive() { return live(); }
     void seekTo(long ms) {
         if (!seekable()) return;
+        leaveResume();
         player.seekTo(Math.max(0, Math.min(player.getDuration(), ms)));
         showInfo(true);
         describe();
@@ -341,12 +372,20 @@ final class PlayerScreen {
         panelList.requestFocus();
         panelList.setSelection(Math.max(0, selected));
     }
+    /** "Kaldığın yer" sorusu hangi yoldan kapanırsa kapansın oynatma sürer. */
     private void closePanel() {
         if (panelKind == null) return;
+        boolean asking = panelKind.equals("resume");
         panelKind = null;
         panel.setVisibility(View.GONE);
         catcher().requestFocus();
+        if (asking) {
+            handler.removeCallbacks(continueResume);
+            wantsPlay = true;
+            if (player != null) player.play();
+        }
     }
+    private void leaveResume() { if ("resume".equals(panelKind)) closePanel(); }
     private void showChannels() {
         Ui.Rows rows = new Ui.Rows(activity, 17);
         for (int i = 0; i < queue.size(); i++) rows.add((i + 1) + "  " + queue.get(i).name, i == index ? "▶" : "");
@@ -424,6 +463,12 @@ final class PlayerScreen {
             handler.removeCallbacks(jumpToDigits); handler.postDelayed(jumpToDigits, 1500);
             return true;
         }
+        if ("resume".equals(panelKind)) {
+            // Oynatma tuşları soruyu "devam et" sayar.
+            if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY) { closePanel(); showInfo(true); return true; }
+            if (code == KeyEvent.KEYCODE_MEDIA_PAUSE || code == KeyEvent.KEYCODE_MEDIA_STOP
+                    || code == KeyEvent.KEYCODE_MEDIA_REWIND || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) closePanel();
+        }
         switch (code) {
             case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_MEDIA_NEXT: open(index + 1); return true;
             case KeyEvent.KEYCODE_CHANNEL_DOWN: case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_MEDIA_PREVIOUS: open(index - 1); return true;
@@ -476,13 +521,18 @@ final class PlayerScreen {
     void resume() {
         handler.removeCallbacks(tick); handler.post(tick);
         if (player == null && current() != null) { start(true); showInfo(true); }
+        if ("resume".equals(panelKind)) { handler.removeCallbacks(continueResume); handler.postDelayed(continueResume, 15000); }
     }
     /** Ekrandan ayrılınca oynatıcı ve bağlantı bırakılır. */
     void release() {
+        handler.removeCallbacks(continueResume);
         handler.removeCallbacks(tick); handler.removeCallbacks(retry); handler.removeCallbacks(hide); handler.removeCallbacks(jumpToDigits);
         digits = ""; digitsViewVisible(false);
         if (player == null) return;
-        resumeAt = seekable() ? player.getCurrentPosition() : 0;
+        remember();
+        // Henüz hazır olmadan çıkılırsa gidilecek konum korunur.
+        if (seekable()) resumeAt = player.getCurrentPosition(); else if (live()) resumeAt = 0;
+        loadedUrl = null;
         view.setPlayer(null);
         player.release();
         player = null;

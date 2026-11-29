@@ -86,6 +86,18 @@ final class Library {
         save("recents", all);
     }
 
+    // ---------- Kaldığı yer ----------
+    synchronized long resumePosition(String url) { return Resume.find(strings("resume"), url); }
+    synchronized void forgetPosition(String url) {
+        List<String> all = strings("resume"), left = Resume.remove(all, url);
+        if (left.size() != all.size()) save("resume", left);
+    }
+    synchronized void rememberPosition(String url, long position, long duration) {
+        Resume.Action action = Resume.decide(position, duration);
+        if (action == Resume.Action.SAVE) save("resume", Resume.put(strings("resume"), url, position, duration));
+        else if (action == Resume.Action.FORGET) forgetPosition(url);
+    }
+
     // ---------- Kaynaklar ----------
     synchronized List<JSONObject> sources() {
         List<JSONObject> out = new ArrayList<>();

@@ -12,3 +12,5 @@ Yerel testler: `sh test/run.sh`
 Sparky Browser'dan aktarılan film/dizi linklerinde TMDB afişi, yılı, puanı ve özeti gösterilir. Görseller yalnızca image.tmdb.org adresinden alınır.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Sparky TV film ve dizilerde kaldığı yeri hatırlar ve yeniden açıldığında "Devam et / Baştan başlat" diye sorar. Canlı yayınlarda ve 2 dakikadan kısa videolarda kayıt tutulmaz; sona gelinen kayıt silinir.
