@@ -138,7 +138,8 @@ final class Ui {
     static final class Logos {
         private final ExecutorService pool = Executors.newFixedThreadPool(3);
         private final Handler main = new Handler(Looper.getMainLooper());
-        private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(
+                (int) Math.min(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)) {
             @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
         };
         private final Set<String> failed = new HashSet<>(), loading = new HashSet<>();
@@ -152,14 +153,27 @@ final class Ui {
             if (b != null || !item.logo.startsWith("http") || failed.contains(item.logo) || !loading.add(item.logo)) return;
             String url = item.logo;
             pool.execute(() -> {
-                Bitmap got = fetch(url);
+                Bitmap got = fetch(url, 320, Bitmap.Config.ARGB_8888);
                 main.post(() -> {
                     loading.remove(url);
                     if (got == null) failed.add(url); else { cache.put(url, got); loaded.run(); }
                 });
             });
         }
-        private static Bitmap fetch(String url) {
+        /** Afiş ve arka plan görseli; hazır değilse indirilince loaded çağrılır. */
+        void art(String url, ImageView image, int maxSide, Runnable loaded) {
+            Bitmap b = url.isEmpty() ? null : cache.get(url);
+            image.setImageBitmap(b);
+            if (b != null || url.isEmpty() || failed.contains(url) || !loading.add(url)) return;
+            pool.execute(() -> {
+                Bitmap got = fetch(url, maxSide, Bitmap.Config.RGB_565);
+                main.post(() -> {
+                    loading.remove(url);
+                    if (got == null) failed.add(url); else { cache.put(url, got); loaded.run(); }
+                });
+            });
+        }
+        private static Bitmap fetch(String url, int maxSide, Bitmap.Config config) {
             try {
                 okhttp3.Call call = Library.HTTP.newCall(new Request.Builder().url(url).build());
                 call.timeout().timeout(15, java.util.concurrent.TimeUnit.SECONDS);
@@ -174,8 +188,8 @@ final class Ui {
                     BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(data, 0, data.length, o);
                     int sample = 1;
-                    while (Math.max(o.outWidth, o.outHeight) / sample > 320) sample *= 2;
-                    o.inJustDecodeBounds = false; o.inSampleSize = sample;
+                    while (Math.max(o.outWidth, o.outHeight) / sample > maxSide) sample *= 2;
+                    o.inJustDecodeBounds = false; o.inSampleSize = sample; o.inPreferredConfig = config;
                     return BitmapFactory.decodeByteArray(data, 0, data.length, o);
                 }
             } catch (java.io.IOException | RuntimeException e) { return null; }

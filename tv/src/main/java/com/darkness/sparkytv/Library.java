@@ -21,6 +21,8 @@ final class Library {
     static final class Item {
         String name, url, group, logo, referer, agent, source;
         boolean hls;
+        /** Telefondan gelen TMDB bilgisi; yoksa boş. */
+        String poster = "", backdrop = "", year = "", score = "", kind = "", overview = "";
     }
     private static final int MAX_LIST = 8 * 1024 * 1024;
     static final String DEFAULT_GROUP = "Notlarım";
@@ -115,6 +117,11 @@ final class Library {
             .put("referer", clean(in, "referer", 2000)).put("agent", clean(in, "agent", 500));
         String name = clean(in, "name", 80);
         source.put("name", name.isEmpty() ? "Kanal" : name);
+        JSONObject art = in.optJSONObject("art");
+        if (art != null) source.put("art", new JSONObject().put("poster", Art.image(art.optString("poster")))
+            .put("backdrop", Art.image(art.optString("backdrop"))).put("year", Art.year(art.optString("year")))
+            .put("score", Art.score(art.optString("score"))).put("kind", Art.kind(art.optString("kind")))
+            .put("overview", Art.overview(art.optString("overview"))));
         JSONObject result = new JSONObject().put("id", id);
         String error = content.isEmpty() && !M3u.playable(url) ? "Geçersiz link" : resolve(source, content);
         if (error != null) return result.put("ok", false).put("error", error);
@@ -244,6 +251,11 @@ final class Library {
                 i.name = s.optString("name"); i.url = s.optString("url"); i.logo = ""; i.source = id;
                 i.group = category.isEmpty() ? DEFAULT_GROUP : category;
                 i.referer = s.optString("referer"); i.agent = s.optString("agent"); i.hls = s.optBoolean("hls");
+                JSONObject art = s.optJSONObject("art");
+                if (art != null) {
+                    i.poster = art.optString("poster"); i.backdrop = art.optString("backdrop"); i.year = art.optString("year");
+                    i.score = art.optString("score"); i.kind = art.optString("kind"); i.overview = art.optString("overview");
+                }
                 out.add(i);
             }
         }

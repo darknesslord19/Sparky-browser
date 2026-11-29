@@ -1,5 +1,6 @@
 package com.darkness.sparkytv;
 
+import android.graphics.drawable.GradientDrawable;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
@@ -41,6 +42,11 @@ public class MainActivity extends Activity implements Server.App {
     private View home, pair, menu;
     private PlayerScreen player;
     private ListView categoryList, menuList;
+    private FrameLayout hero;
+    private ImageView heroImage;
+    private TextView heroTitle, heroMeta, heroText;
+    private Library.Item heroItem;
+    private boolean posterMode;
     private GridView grid;
     private Ui.Rows categoryRows;
     private final List<String> categories = new ArrayList<>();
@@ -323,6 +329,10 @@ public class MainActivity extends Activity implements Server.App {
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(4), 0, 0, dp(12));
         heading = Ui.line(Ui.bold(this, ALL, 25)); head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         status = Ui.text(this, "", 14, Ui.DIM); head.addView(status);
+        buildHero();
+        content.setClipToPadding(false);
+        LinearLayout.LayoutParams top = new LinearLayout.LayoutParams(-1, dp(226)); top.setMargins(-dp(20), -dp(18), -dp(20), 0);
+        content.addView(hero, top);
         content.addView(head);
         FrameLayout body = new FrameLayout(this);
         grid = new GridView(this); grid.setId(View.generateViewId());
@@ -337,6 +347,10 @@ public class MainActivity extends Activity implements Server.App {
         };
         grid.setAdapter(gridAdapter);
         grid.setOnItemClickListener((a, v, i, id) -> open(shown, i));
+        grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> a, View v, int i, long id) { if (posterMode && i < shown.size()) showHero(shown.get(i)); }
+            @Override public void onNothingSelected(AdapterView<?> a) {}
+        });
         grid.setOnItemLongClickListener((a, v, i, id) -> { toggleFavorite(shown.get(i)); return true; });
         body.addView(grid, new FrameLayout.LayoutParams(-1, -1));
         emptyView = Ui.text(this, "", 17, Ui.DIM); emptyView.setGravity(Gravity.CENTER);
@@ -358,8 +372,77 @@ public class MainActivity extends Activity implements Server.App {
         });
         return l;
     }
+    // ---------- Afişli görünüm ----------
+    private void buildHero() {
+        hero = new FrameLayout(this);
+        heroImage = new ImageView(this); heroImage.setScaleType(ImageView.ScaleType.CENTER_CROP); heroImage.setAlpha(0.6f);
+        hero.addView(heroImage, new FrameLayout.LayoutParams(-1, -1));
+        // Yazılar okunsun diye soldan ve alttan arka plana karışır.
+        View side = new View(this);
+        side.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{Ui.BG, 0xCC0C0D10, 0x220C0D10}));
+        hero.addView(side, new FrameLayout.LayoutParams(-1, -1));
+        View floor = new View(this);
+        floor.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{Ui.BG, 0x000C0D10, 0x000C0D10}));
+        hero.addView(floor, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout text = column(); text.setPadding(dp(24), dp(24), dp(24), 0);
+        heroTitle = Ui.line(Ui.bold(this, "", 28));
+        heroMeta = Ui.line(Ui.text(this, "", 15, 0xFFD4D4D8)); heroMeta.setPadding(0, dp(4), 0, 0);
+        heroText = Ui.text(this, "", 14, 0xFFD4D4D8); heroText.setMaxLines(4); heroText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heroText.setPadding(0, dp(10), 0, 0);
+        text.addView(heroTitle); text.addView(heroMeta); text.addView(heroText);
+        hero.addView(text, new FrameLayout.LayoutParams(dp(520), -1));
+        hero.setVisibility(View.GONE);
+    }
+    private void showHero(Library.Item item) {
+        heroItem = item;
+        heroTitle.setText(item.name);
+        StringBuilder meta = new StringBuilder(item.score.isEmpty() ? "" : "★ " + item.score);
+        for (String part : new String[]{item.year, item.kind.isEmpty() ? item.group : item.kind})
+            if (!part.isEmpty()) meta.append(meta.length() > 0 ? "   •   " : "").append(part);
+        heroMeta.setText(meta);
+        heroText.setText(item.overview);
+        logos.art(item.backdrop, heroImage, 800, () -> { if (heroItem == item) showHero(item); });
+    }
+    /** Gösterilenlerin en az yarısında afiş varsa afişli düzene geçilir; kanal listeleri eski düzende kalır. */
+    private void arrange() {
+        int with = 0;
+        for (Library.Item i : shown) if (!i.poster.isEmpty()) with++;
+        boolean posters = with > 0 && with * 2 >= shown.size();
+        hero.setVisibility(posters ? View.VISIBLE : View.GONE);
+        if (posters == posterMode) return;
+        posterMode = posters;
+        grid.setNumColumns(posters ? 5 : 3);
+        // Eski türdeki kartlar yeniden kullanılmasın.
+        grid.setAdapter(gridAdapter);
+    }
+    private View posterCard(Library.Item item, View old) {
+        LinearLayout c = old != null && "poster".equals(old.getTag()) ? (LinearLayout) old : null;
+        if (c == null) {
+            c = column(); c.setTag("poster"); c.setPadding(dp(5), dp(5), dp(5), dp(5));
+            FrameLayout art = new FrameLayout(this);
+            art.setBackground(Ui.round(Ui.CARD, dp(10))); art.setClipToOutline(true);
+            TextView initials = Ui.bold(this, "", 28); initials.setGravity(Gravity.CENTER);
+            art.addView(initials, new FrameLayout.LayoutParams(-1, -1));
+            ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            art.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            // Sütun genişliğinin 1,5 katı; alçak ekranlarda sığacak kadar.
+            int screenWidth = getResources().getDisplayMetrics().widthPixels, screenHeight = getResources().getDisplayMetrics().heightPixels;
+            int width = (screenWidth - dp(250 + 40 + 8) - 4 * dp(12)) / 5 - dp(10);
+            int height = Math.max(dp(110), Math.min(width * 3 / 2, screenHeight - dp(226 + 62 + 40)));
+            c.addView(art, new LinearLayout.LayoutParams(-1, height));
+            TextView name = Ui.line(Ui.text(this, "", 13, Color.WHITE)); name.setPadding(0, dp(5), 0, 0); c.addView(name);
+        }
+        FrameLayout art = (FrameLayout) c.getChildAt(0);
+        TextView initials = (TextView) art.getChildAt(0);
+        String name = item.name.trim();
+        initials.setText(name.substring(0, Math.min(2, name.length())).toUpperCase(new Locale("tr")));
+        logos.art(item.poster, (ImageView) art.getChildAt(1), 520, () -> gridAdapter.notifyDataSetChanged());
+        ((TextView) c.getChildAt(1)).setText((favorites.contains(item.url) ? "★ " : "") + item.name);
+        return c;
+    }
     private View card(Library.Item item, View old) {
-        LinearLayout c = (LinearLayout) old;
+        if (posterMode) return posterCard(item, old);
+        LinearLayout c = old != null && old.getTag() == null ? (LinearLayout) old : null;
         if (c == null) {
             c = column(); c.setBackground(Ui.round(Ui.CARD, dp(12))); c.setPadding(dp(9), dp(9), dp(9), dp(8));
             FrameLayout art = new FrameLayout(this);
@@ -414,8 +497,13 @@ public class MainActivity extends Activity implements Server.App {
         status.setText(library.tokens().isEmpty() ? "Telefon eşleşmedi" : "● Telefon eşleşmiş");
         emptyView.setText(!loaded ? "Kanallar yükleniyor…" : !shown.isEmpty() ? "" : all.isEmpty()
             ? "Henüz kanal yok.\nSparky Link'ten link veya M3U listesi gönder.\n(Ayarlar → Telefon eşleştir)" : "Burada henüz kanal yok.");
+        arrange();
         gridAdapter.notifyDataSetChanged();
         if (top) grid.setSelection(0);
+        if (posterMode) {
+            int at = top ? 0 : Math.max(0, Math.min(grid.getSelectedItemPosition(), shown.size() - 1));
+            showHero(shown.get(at));
+        }
     }
     void showHome() {
         boolean fromPlayer = screen == Screen.PLAYER;
@@ -464,6 +552,7 @@ public class MainActivity extends Activity implements Server.App {
         r.add("M3U listelerini yenile", "");
         r.add("Eklenen linkler ve listeler", String.valueOf(library.sources().size()));
         r.add("Eşleşmiş telefonları unut", String.valueOf(library.tokens().size()));
+        r.add("Hakkında", "TMDB bildirimi");
         r.add("Ana ekrana dön", "");
         showMenu("Ayarlar", r, selected, this::showHome, (a, v, i, id) -> {
             if (i == 0) showPair();
@@ -483,8 +572,18 @@ public class MainActivity extends Activity implements Server.App {
                 });
             } else if (i == 6) showSources();
             else if (i == 7) confirm("Eşleşmiş tüm telefonlar unutulsun mu?", "Unut", () -> { library.forgetPhones(); showSettings(7); }, () -> showSettings(7));
+            else if (i == 8) showAbout();
             else showHome();
         });
+    }
+    private void showAbout() {
+        Ui.Rows r = new Ui.Rows(this, 19);
+        r.add("‹ Ayarlara dön", "");
+        showMenu("Hakkında", r, 0, () -> showSettings(8), (a, v, i, id) -> showSettings(8));
+        TextView text = Ui.text(this, "Film ve dizi bilgileri ile afişler TMDB'den alınır; bilgiler telefondaki Sparky Browser'dan gelir.\n\n"
+            + "This product uses the TMDB API but is not endorsed or certified by TMDB.", 17, Ui.DIM);
+        text.setPadding(dp(12), 0, dp(12), dp(18));
+        ((LinearLayout) ((FrameLayout) menu).getChildAt(0)).addView(text, 1);
     }
     private void showSources() {
         List<JSONObject> sources = library.sources();
