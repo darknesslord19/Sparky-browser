@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity implements Server.App {
     private enum Screen { PAIR, HOME, MENU, PLAYER }
-    private static final String RECENT = "Son izlenenler", FAVORITES = "Favoriler", ALL = "Tüm kanallar", SETTINGS = "Ayarlar";
+    private static final String RECENT = "Son izlenenler", FAVORITES = "Favoriler", ALL = "Tüm kanallar";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
@@ -53,7 +53,9 @@ public class MainActivity extends Activity implements Server.App {
     private GridView grid;
     private Ui.Rows categoryRows;
     private final List<String> categories = new ArrayList<>();
-    private String category = ALL;
+    private String category = RECENT;
+    /** Kullanıcı bir bölüm seçene kadar açılış bölümü liste yüklendikçe belirlenir. */
+    private boolean picked;
     private final List<Library.Item> shown = new ArrayList<>();
     private Set<String> favorites = new HashSet<>();
     private BaseAdapter gridAdapter;
@@ -359,7 +361,12 @@ public class MainActivity extends Activity implements Server.App {
     private View buildHome() {
         LinearLayout l = new LinearLayout(this);
         LinearLayout rail = column(); rail.setBackgroundColor(Ui.PANEL); rail.setPadding(dp(12), dp(18), dp(12), dp(8));
-        LinearLayout brand = logo(19); brand.setPadding(dp(8), 0, 0, dp(12)); rail.addView(brand);
+        LinearLayout brand = new LinearLayout(this); brand.setGravity(Gravity.CENTER_VERTICAL); brand.setPadding(dp(8), 0, dp(6), dp(12));
+        brand.addView(logo(19), new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView gear = Ui.iconButton(this, R.drawable.pl_gear, "Ayarlar", () -> showSettings(0));
+        gear.setId(View.generateViewId());
+        brand.addView(gear, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        rail.addView(brand);
         categoryList = Ui.list(this); categoryList.setId(View.generateViewId());
         categoryRows = new Ui.Rows(this, 17);
         categoryList.setAdapter(categoryRows);
@@ -367,7 +374,7 @@ public class MainActivity extends Activity implements Server.App {
         l.addView(rail, new LinearLayout.LayoutParams(dp(250), -1));
         LinearLayout content = column(); content.setPadding(dp(20), dp(18), dp(20), dp(6));
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(dp(4), 0, 0, dp(12));
-        heading = Ui.line(Ui.bold(this, ALL, 25)); head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        heading = Ui.line(Ui.bold(this, RECENT, 25)); head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         status = Ui.text(this, "", 14, Ui.DIM); head.addView(status);
         buildHero();
         content.setClipToPadding(false);
@@ -398,16 +405,19 @@ public class MainActivity extends Activity implements Server.App {
         content.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         l.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
         categoryList.setNextFocusRightId(grid.getId());
+        categoryList.setNextFocusUpId(gear.getId());
+        gear.setNextFocusDownId(categoryList.getId());
+        gear.setNextFocusRightId(grid.getId());
         grid.setNextFocusLeftId(categoryList.getId());
         categoryList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> a, View v, int i, long id) {
-                if (i < categories.size() && !categories.get(i).equals(SETTINGS) && !categories.get(i).equals(category)) { category = categories.get(i); fillGrid(true); }
+                // "Tüm kanallar" açıkken listenin kendiliğinden yaptığı seçim sayılmaz.
+                if (a.hasFocus() && i < categories.size() && !categories.get(i).equals(category)) { category = categories.get(i); picked = true; fillGrid(true); }
             }
             @Override public void onNothingSelected(AdapterView<?> a) {}
         });
         categoryList.setOnItemClickListener((a, v, i, id) -> {
-            if (categories.get(i).equals(SETTINGS)) { showSettings(0); return; }
-            category = categories.get(i); fillGrid(true);
+            category = categories.get(i); picked = true; fillGrid(true);
             if (!shown.isEmpty()) grid.requestFocus();
         });
         return l;
@@ -510,16 +520,18 @@ public class MainActivity extends Activity implements Server.App {
         LinkedHashSet<String> groups = new LinkedHashSet<>();
         for (Library.Item i : library.items()) groups.add(i.group);
         categories.clear();
-        categories.add(RECENT); categories.add(FAVORITES); categories.add(ALL);
+        categories.add(RECENT); categories.add(FAVORITES);
         // Kanal grubu sabit başlıklarla aynı adı taşısa bile ayrı gösterilir.
-        for (String g : groups) categories.add(g.equals(RECENT) || g.equals(FAVORITES) || g.equals(ALL) || g.equals(SETTINGS) ? g + " " : g);
-        categories.add(SETTINGS);
-        if (!categories.contains(category)) category = ALL;
-        int selected = categoryList.getSelectedItemPosition();
+        for (String g : groups) categories.add(g.equals(RECENT) || g.equals(FAVORITES) || g.equals(ALL) ? g + " " : g);
+        if (!picked || !categories.contains(category) && !category.equals(ALL)) {
+            // Henüz bir şey izlenmediyse boş ekran yerine ilk kategori açılır.
+            category = library.recents().isEmpty() && categories.size() > 2 ? categories.get(2) : RECENT;
+        }
+        int selected = categoryList.getSelectedItemPosition(), wanted = categories.indexOf(category);
         categoryRows.rows.clear();
         for (String c : categories) categoryRows.add(c, "");
         categoryRows.notifyDataSetChanged();
-        if (selected < 0 || selected >= categories.size() || !categories.get(selected).equals(category)) categoryList.setSelection(categories.indexOf(category));
+        if (wanted >= 0 && (selected < 0 || selected >= categories.size() || !categories.get(selected).equals(category))) categoryList.setSelection(wanted);
         fillGrid(false);
     }
     private void fillGrid(boolean top) {
@@ -536,7 +548,7 @@ public class MainActivity extends Activity implements Server.App {
         heading.setText(category.trim() + (shown.isEmpty() ? "" : "  (" + shown.size() + ")"));
         status.setText(library.tokens().isEmpty() ? "Telefon eşleşmedi" : "● Telefon eşleşmiş");
         emptyView.setText(!loaded ? "Kanallar yükleniyor…" : !shown.isEmpty() ? "" : all.isEmpty()
-            ? "Henüz kanal yok.\nSparky Link'ten link veya M3U listesi gönder.\n(Ayarlar → Telefon eşleştir)" : "Burada henüz kanal yok.");
+            ? "Henüz kanal yok.\nSparky Link'ten link veya M3U listesi gönder.\n(Çark simgesi → Telefon eşleştir)" : "Burada henüz kanal yok.");
         arrange();
         gridAdapter.notifyDataSetChanged();
         if (top) grid.setSelection(0);
@@ -564,6 +576,13 @@ public class MainActivity extends Activity implements Server.App {
     void playing(String name) { playingName = name; }
 
     // ---------- Ayarlar ----------
+    private void showAll() {
+        category = ALL; picked = true;
+        switchTo(Screen.HOME);
+        reload();
+        grid.setSelection(0);
+        if (shown.isEmpty()) categoryList.requestFocus(); else grid.requestFocus();
+    }
     private void showMenu(String title, Ui.Rows rows, int selected, Runnable back, AdapterView.OnItemClickListener click) {
         switchTo(Screen.MENU);
         menuBack = back;
@@ -584,6 +603,7 @@ public class MainActivity extends Activity implements Server.App {
         int quality = library.number("quality");
         int language = Math.max(0, Arrays.asList(PlayerScreen.LANGUAGES).indexOf(library.text("language", "")));
         Ui.Rows r = new Ui.Rows(this, 19);
+        r.add("Tüm kanallar", String.valueOf(library.items().size()));
         r.add("Telefon eşleştir", "Kod göster");
         r.add("Görüntü", PlayerScreen.RESIZE[Math.min(library.number("resize"), 2)]);
         r.add("Varsayılan kalite", qualityName(quality));
@@ -594,16 +614,18 @@ public class MainActivity extends Activity implements Server.App {
         r.add("Eşleşmiş telefonları unut", String.valueOf(library.tokens().size()));
         r.add("Hakkında", "TMDB bildirimi");
         r.add("Ana ekrana dön", "");
-        showMenu("Ayarlar", r, selected, this::showHome, (a, v, i, id) -> {
+        showMenu("Ayarlar", r, selected, this::showHome, (a, v, position, id) -> {
+            if (position == 0) { showAll(); return; }
+            int i = position - 1;
             if (i == 0) showPair();
-            else if (i == 1) { library.setNumber("resize", (library.number("resize") + 1) % 3); showSettings(1); }
+            else if (i == 1) { library.setNumber("resize", (library.number("resize") + 1) % 3); showSettings(2); }
             else if (i == 2) {
                 int at = 0;
                 for (int k = 0; k < PlayerScreen.QUALITIES.length; k++) if (PlayerScreen.QUALITIES[k] == quality) at = k;
                 library.setNumber("quality", PlayerScreen.QUALITIES[(at + 1) % PlayerScreen.QUALITIES.length]);
-                showSettings(2);
-            } else if (i == 3) { library.setText("language", PlayerScreen.LANGUAGES[(language + 1) % PlayerScreen.LANGUAGES.length]); showSettings(3); }
-            else if (i == 4) { library.setNumber("resumeLast", 1 - library.number("resumeLast")); showSettings(4); }
+                showSettings(3);
+            } else if (i == 3) { library.setText("language", PlayerScreen.LANGUAGES[(language + 1) % PlayerScreen.LANGUAGES.length]); showSettings(4); }
+            else if (i == 4) { library.setNumber("resumeLast", 1 - library.number("resumeLast")); showSettings(5); }
             else if (i == 5) {
                 toast("Listeler yenileniyor…");
                 background.execute(() -> {
@@ -611,7 +633,7 @@ public class MainActivity extends Activity implements Server.App {
                     main.post(() -> { toast(result); if (screen == Screen.HOME) reload(); });
                 });
             } else if (i == 6) showSources();
-            else if (i == 7) confirm("Eşleşmiş tüm telefonlar unutulsun mu?", "Unut", () -> { library.forgetPhones(); showSettings(7); }, () -> showSettings(7));
+            else if (i == 7) confirm("Eşleşmiş tüm telefonlar unutulsun mu?", "Unut", () -> { library.forgetPhones(); showSettings(8); }, () -> showSettings(8));
             else if (i == 8) showAbout();
             else showHome();
         });
@@ -619,7 +641,7 @@ public class MainActivity extends Activity implements Server.App {
     private void showAbout() {
         Ui.Rows r = new Ui.Rows(this, 19);
         r.add("‹ Ayarlara dön", "");
-        showMenu("Hakkında", r, 0, () -> showSettings(8), (a, v, i, id) -> showSettings(8));
+        showMenu("Hakkında", r, 0, () -> showSettings(9), (a, v, i, id) -> showSettings(9));
         TextView text = Ui.text(this, "Film ve dizi bilgileri ile afişler TMDB'den alınır; bilgiler telefondaki Sparky Browser'dan gelir.\n\n"
             + "This product uses the TMDB API but is not endorsed or certified by TMDB.", 17, Ui.DIM);
         text.setPadding(dp(12), 0, dp(12), dp(18));
@@ -630,8 +652,8 @@ public class MainActivity extends Activity implements Server.App {
         Ui.Rows r = new Ui.Rows(this, 19);
         for (JSONObject s : sources) r.add(s.optString("name"), s.optString("kind").equals("list") ? "Liste • " + s.optInt("count") + " kanal" : "Tek link");
         r.add("‹ Ayarlara dön", "");
-        showMenu(sources.isEmpty() ? "Henüz link eklenmedi" : "Silmek için seç", r, 0, () -> showSettings(6), (a, v, i, id) -> {
-            if (i >= sources.size()) { showSettings(6); return; }
+        showMenu(sources.isEmpty() ? "Henüz link eklenmedi" : "Silmek için seç", r, 0, () -> showSettings(7), (a, v, i, id) -> {
+            if (i >= sources.size()) { showSettings(7); return; }
             JSONObject s = sources.get(i);
             confirm("\"" + s.optString("name") + "\" silinsin mi?", "Sil", () -> {
                 showSources();

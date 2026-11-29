@@ -54,6 +54,23 @@ final class Ui {
         t.setOnClickListener(v -> click.run());
         return t;
     }
+    /** Yalnızca simgeli yuvarlak düğme; kumanda üzerindeyken beyaza döner. */
+    static ImageView iconButton(Context c, int res, String name, Runnable click) {
+        ImageView i = new ImageView(c); i.setImageResource(res); i.setContentDescription(name);
+        StateListDrawable bg = new StateListDrawable();
+        GradientDrawable on = round(Color.WHITE, 0); on.setShape(GradientDrawable.OVAL);
+        GradientDrawable off = round(0x1FFFFFFF, 0); off.setShape(GradientDrawable.OVAL);
+        bg.addState(new int[]{android.R.attr.state_focused}, on);
+        bg.addState(new int[]{android.R.attr.state_pressed}, on);
+        bg.addState(new int[0], off);
+        i.setBackground(bg);
+        i.setImageTintList(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
+            new int[]{DARK, DARK, Color.WHITE}));
+        int pad = dp(c, 9); i.setPadding(pad, pad, pad, pad);
+        i.setFocusable(true); i.setClickable(true);
+        i.setOnClickListener(v -> click.run());
+        return i;
+    }
     /** Yuvarlak simge ve altında adı olan oynatıcı düğmesi; kumanda üzerindeyken simge beyaza döner. */
     static final class Control {
         final android.widget.LinearLayout view;
