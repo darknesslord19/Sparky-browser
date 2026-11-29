@@ -42,18 +42,24 @@ abstract class BrowserActivity extends BaseActivity {
         volatile boolean pending, asked, allowAll;
         /** Bu sekmede yakalanan medya adresleri. */
         final List<Media> media = new ArrayList<>();
+        /** İçeriği sorgulanan adresler; yeni sayfada sıfırlanır. Yalnızca ana iş parçacığı. */
+        final Set<String> checked = new HashSet<>();
         /** Medya için incelenen ağ isteği sayısı. */
         volatile int requests;
         /** Son sayfa isteğinin zamanı; bundan eski medya yeni sayfaya taşınmaz. */
         volatile long navigated;
     }
     static final class Media {
-        final String url, type, referer, agent;
+        final String url, key;
+        String type, referer, agent;
+        /** Hangi yöntemlerin gördüğü (MediaDetect bitleri). */
+        int sources;
         /** Bu adresin en son istendiği an; yalnızca ana iş parçacığında güncellenir. */
         long time = System.currentTimeMillis();
         /** M3U8 incelemesinin sonucu; yalnızca ana iş parçacığında yazılır. */
         StreamInfo info; boolean checking;
-        Media(String url, String type, String referer, String agent) { this.url = url; this.type = type; this.referer = referer; this.agent = agent; }
+        Media(String url, String type, String referer, String agent) { this.url = url; this.key = MediaDetect.key(url); this.type = type; this.referer = referer; this.agent = agent; }
+        Media from(int source) { sources |= source; return this; }
     }
 
     protected Store store;
@@ -546,6 +552,8 @@ abstract class BrowserActivity extends BaseActivity {
         applyAgent(w, t.desktop);
         applySettings(w);
         hookPage(t, w);
+        // Ayrı profil varsa gizli sekmelerin service worker'ı da kendi listesine yazılır.
+        if (t.incognito && multiProfile) hookServiceWorker(true);
         hookAds(t, w);
         if (Build.VERSION.SDK_INT >= 26) w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         w.setWebViewClient(new WebViewClient() {
@@ -564,7 +572,7 @@ abstract class BrowserActivity extends BaseActivity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 t.requests++;
                 if (r.isForMainFrame()) t.navigated = System.currentTimeMillis();
-                sniff(t, r.getUrl().toString(), r.getRequestHeaders());
+                sniff(t, r.getUrl().toString(), r.getRequestHeaders(), MediaDetect.NETWORK);
                 String host = r.getUrl().getHost();
                 if (r.isForMainFrame()) {
                     if (t.pending && isWeb(r.getUrl().toString())) {
@@ -584,6 +592,12 @@ abstract class BrowserActivity extends BaseActivity {
                 } else {
                     String page = hostOf(t.url);
                     if (adsOn(page) && AdBlock.blocked(host, page)) return nothing();
+                    String url = r.getUrl().toString();
+                    Map<String, String> headers = r.getRequestHeaders();
+                    if (r.getMethod().equals("GET") && MediaDetect.worthChecking(url, header(headers, "Accept"))) {
+                        Media candidate = new Media(url, "LINK", header(headers, "Referer"), header(headers, "User-Agent")).from(MediaDetect.NETWORK);
+                        runOnUiThread(() -> verify(t, candidate));
+                    }
                 }
                 return null;
             }
@@ -591,6 +605,7 @@ abstract class BrowserActivity extends BaseActivity {
                 // İndirme gibi sayfayı değiştirmeyen istekler buraya gelmez, liste korunur.
                 long since = t.navigated;
                 t.media.removeIf(m -> m.time < since);
+                t.checked.clear();
                 t.editing = false; update(t, url);
             }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { update(t, url); }
@@ -746,26 +761,59 @@ abstract class BrowserActivity extends BaseActivity {
         snifferButton.setImageTintList(ColorStateList.valueOf(t.media.isEmpty() ? th.text : Theme.ACCENT));
         if (!address.hasFocus()) address.setText(!page ? "" : t.title == null || t.title.isEmpty() || t.title.equals("Ev") ? t.url : t.title);
     }
-    private static String mediaType(String url) {
-        String path = Uri.parse(url).getPath();
-        if (path == null) return null;
-        path = path.toLowerCase(Locale.ROOT);
-        if (path.endsWith(".ts") || path.endsWith(".m4s")) return null;
-        for (String e : new String[]{"m3u8", "mpd", "mp4", "m4v", "webm", "mkv", "mov", "mp3", "m4a", "aac", "ogg", "flac"})
-            if (path.endsWith("." + e)) return e.toUpperCase(Locale.ROOT);
-        return url.toLowerCase(Locale.ROOT).contains(".m3u8") ? "M3U8" : null;
+    private static String header(Map<String, String> headers, String name) {
+        for (Map.Entry<String, String> h : headers.entrySet()) if (h.getKey().equalsIgnoreCase(name)) return h.getValue();
+        return null;
     }
-    private void sniff(Tab t, String url, Map<String, String> headers) {
+    private void sniff(Tab t, String url, Map<String, String> headers, int source) {
         if (!isWeb(url)) return;
-        String type = mediaType(url);
+        String type = MediaDetect.typeFromUrl(url);
         if (type == null) return;
-        Media m = new Media(url, type, headers.get("Referer"), headers.get("User-Agent"));
+        Media m = new Media(url, type, header(headers, "Referer"), header(headers, "User-Agent")).from(source);
         runOnUiThread(() -> addMedia(t, m));
+    }
+    private static final java.util.concurrent.ExecutorService CHECKS = java.util.concurrent.Executors.newFixedThreadPool(2);
+    private static final int MAX_CHECKS = 20;
+    private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
+    /**
+     * Uzantısız adresin içeriğine bakar. Sayfanın kendi isteği önce gitsin ve betik sonucu
+     * bildirebilsin diye kısa süre beklenir. Gizli sekmede ek istek yapılmaz.
+     */
+    private void verify(Tab t, Media candidate) {
+        if (t.incognito || t.offline != null || t.pending) return;
+        long page = t.navigated;
+        later.postDelayed(() -> {
+            if (isDestroyed() || page != t.navigated || t.checked.size() >= MAX_CHECKS) return;
+            Media known = listed(t, candidate.key);
+            if (known != null && (known.type.equals("M3U8") || known.type.equals("MPD"))) { known.sources |= candidate.sources; return; }
+            if (!t.checked.add(candidate.key)) return;
+            CHECKS.execute(() -> {
+                MediaDetect.Checked result = MediaDetect.check(candidate.url, candidate.referer, candidate.agent);
+                if (result == null) return;
+                runOnUiThread(() -> {
+                    if (isDestroyed() || page != t.navigated) return;
+                    // Yönlendirmenin vardığı adres listedeyse aynı yayın ikinci kez eklenmez.
+                    Media target = listed(t, MediaDetect.key(result.finalUrl));
+                    if (target != null && !target.key.equals(candidate.key)) { target.sources |= candidate.sources; return; }
+                    addMedia(t, new Media(candidate.url, result.type, candidate.referer, candidate.agent)
+                        .from(candidate.sources | MediaDetect.VERIFIED));
+                });
+            });
+        }, 1500);
+    }
+    private static Media listed(Tab t, String key) {
+        for (Media m : t.media) if (m.key.equals(key)) return m;
+        return null;
     }
     private void addMedia(Tab t, Media m) {
         for (int i = 0; i < t.media.size(); i++) {
             Media old = t.media.get(i);
-            if (!old.url.equals(m.url)) continue;
+            if (!old.key.equals(m.key)) continue;
+            // İki yöntemin bilgisi birleşir. Ağ isteğinin başlığı, betiğin tahmininden doğrudur.
+            old.type = MediaDetect.merge(old.type, m.type);
+            if (m.referer != null && (old.referer == null || (m.sources & MediaDetect.NETWORK) != 0)) old.referer = m.referer;
+            if (old.agent == null) old.agent = m.agent;
+            old.sources |= m.sources;
             // Yeniden istenen adres (tekrar oynatılan video) yeniden en yeni sayılır.
             old.time = Math.max(old.time, m.time);
             if (i > 0) { t.media.remove(i); t.media.add(0, old); }
@@ -819,28 +867,54 @@ abstract class BrowserActivity extends BaseActivity {
                 JSONObject o = new JSONObject(data);
                 String url = o.optString("u"), type = o.optString("t");
                 if (!isWeb(url)) return;
-                if (!type.matches("M3U8|MPD|VIDEO|AUDIO")) type = mediaType(url);
-                if (type == null && url.toLowerCase(Locale.ROOT).contains(".m3u8")) type = "M3U8";
+                if (!type.matches("M3U8|MPD|VIDEO|AUDIO")) type = MediaDetect.typeFromUrl(url);
                 if (type == null) return;
+                boolean verified = o.optBoolean("v");
+                // İçerik türü veya içerikle bulunan YouTube adresleri alınmaz.
+                if (MediaDetect.typeFromUrl(url) == null && MediaDetect.excluded(url)) return;
                 String referer = isWeb(origin.toString()) ? origin.toString() + "/" : null;
-                addMedia(t, new Media(url, type, referer, view.getSettings().getUserAgentString()));
+                Media found = new Media(url, type, referer, view.getSettings().getUserAgentString())
+                    .from(MediaDetect.PAGE | (verified ? MediaDetect.VERIFIED : 0));
+                addMedia(t, found);
+                // Oynatıcının kullandığı uzantısız adres aslında HLS olabilir.
+                if (type.equals("VIDEO") && MediaDetect.typeFromUrl(url) == null) verify(t, found);
             } catch (org.json.JSONException ignored) {}
         });
         WebViewCompat.addDocumentStartJavaScript(w, snifferScript, all);
     }
-    /** Service worker istekleri WebViewClient'a gelmez; açık sekmeye yazılır. */
-    private void hookServiceWorker() {
+    /** Service worker istekleri WebViewClient'a gelmez; ayrı dinlenir. */
+    private void hookServiceWorker() { hookServiceWorker(false); }
+    private void hookServiceWorker(boolean incognito) {
         android.webkit.ServiceWorkerController c = multiProfile
-            ? ProfileStore.getInstance().getOrCreateProfile(profileName(false)).getServiceWorkerController()
+            ? ProfileStore.getInstance().getOrCreateProfile(profileName(incognito)).getServiceWorkerController()
             : android.webkit.ServiceWorkerController.getInstance();
         c.setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
-                String url = r.getUrl().toString();
+                String url = r.getUrl().toString(), method = r.getMethod();
                 Map<String, String> headers = r.getRequestHeaders();
-                runOnUiThread(() -> { if (current < tabs.size() && !tabs.get(current).incognito) sniff(tabs.get(current), url, headers); });
+                runOnUiThread(() -> {
+                    Tab t = workerTab(header(headers, "Referer"), header(headers, "Origin"), incognito);
+                    if (t == null) return;
+                    sniff(t, url, headers, MediaDetect.WORKER);
+                    if (method.equals("GET") && MediaDetect.worthChecking(url, header(headers, "Accept")))
+                        verify(t, new Media(url, "LINK", header(headers, "Referer"), header(headers, "User-Agent")).from(MediaDetect.WORKER));
+                });
                 return null;
             }
         });
+    }
+    /**
+     * Android isteğin hangi sekmeden geldiğini bildirmez. Önce aynı siteyi açan sekme,
+     * yoksa ekrandaki sekme seçilir. Profil ayrımı yoksa gizli sekmeye yazılmaz.
+     */
+    private Tab workerTab(String referer, String origin, boolean incognito) {
+        String from = referer != null ? hostOf(referer) : origin != null ? hostOf(origin) : "";
+        Tab shown = current < tabs.size() && tabs.get(current).incognito == incognito ? tabs.get(current) : null;
+        if (!from.isEmpty()) {
+            if (shown != null && sameSite(from, hostOf(shown.url))) return shown;
+            for (Tab t : tabs) if (t.incognito == incognito && t.web != null && sameSite(from, hostOf(t.url))) return t;
+        }
+        return shown;
     }
     private boolean isShown(Tab t) { return current < tabs.size() && tabs.get(current) == t && t.web != null && t.web.getParent() != null; }
     private void applySettings(WebView w) {

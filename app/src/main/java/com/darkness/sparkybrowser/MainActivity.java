@@ -503,6 +503,7 @@ public class MainActivity extends BrowserActivity {
             if (best) what.setTextColor(Theme.ACCENT);
             what.setPadding(0, dp(2), dp(8), 0); c.addView(what);
             if (!detail.isEmpty()) c.addView(label(detail, 13, th.dim));
+            if (m.sources != 0) c.addView(label("Bulan: " + MediaDetect.foundBy(m.sources), 12, th.dim));
             TextView u = label(m.url, 13, th.dim); u.setMaxLines(3); u.setEllipsize(android.text.TextUtils.TruncateAt.END);
             u.setPadding(0, dp(4), dp(8), 0); c.addView(u);
             cards.addView(c, margins(-1, -2, 0, 0, 0, 12));
@@ -528,7 +529,7 @@ public class MainActivity extends BrowserActivity {
         }
         Dialog shown = sheet("Media Sniffer", t.media.isEmpty() ? null : t.media.size() + " medya adresi", l,
             iconButton(R.drawable.i_reload, "Listeyi yenile", v -> { closeSheets(); showSniffer(); }),
-            iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); refreshBar(); closeSheets(); showSniffer(); }));
+            iconButton(R.drawable.i_trash, "Listeyi temizle", v -> { t.media.clear(); t.checked.clear(); refreshBar(); closeSheets(); showSniffer(); }));
         for (Media m : new ArrayList<>(t.media)) inspect(t, m, () -> { if (shown.isShowing()) fill[0].run(); });
     }
     private static final int REQ_PLAYER = 40;

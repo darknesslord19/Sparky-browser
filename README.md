@@ -12,3 +12,9 @@ APK: Releases bölümünden indirilir. İmza için herkese açık AOSP test anah
 - **TMDB afişleri:** Link listem'deki **TMDB ayarla** ile kendi anahtarını girersen film/dizi afişleri aranır; afiş, yıl, puan ve özet de TV'ye aktarılır. Aranan adlar TMDB'ye gönderilir.
 - This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Testler: `sh test/run.sh`
+
+## Media Sniffer
+
+Ağ istekleri (`shouldInterceptRequest`, service worker dinleyicisi) ve tüm çerçevelerde çalışan sayfa betiği birlikte kullanılır; sonuçlar tek listede birleştirilir. HLS yalnızca uzantıdan değil, içerik türünden ve `#EXTM3U` başlangıcından da tanınır. Uzantısız ve adında ipucu olan adresler çerezsiz küçük bir istekle doğrulanır (sayfa başına en çok 20; gizli sekmede yapılmaz). DRM veya erişim koruması aşılmaz; YouTube için ek tanıma yapılmaz.
+
+Yakalanamayabilecekler: DRM korumalı yayınlar, WebRTC/WebSocket ile gelen yayınlar, manifest adresi olmayan `blob:` videolar, service worker önbelleğinden ağa çıkmadan dönen yanıtlar, web worker veya service worker içinde istenen ve adresinde ipucu olmayan uzantısız listeler, oturum çerezi isteyen ve sayfa betiğinin görmediği adresler, POST ile istenen ve betiğin göremediği listeler.
