@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 
 /** Paneller: menü, sekmeler, Browser++, ayarlar, tema, veri silme ve listeler. */
 public class MainActivity extends BrowserActivity {
-    private static final int REQ_IMAGE = 10;
+    private static final int REQ_IMAGE = 10, REQ_BACKUP = 11;
     private Consumer<String> imagePicked;
     private Dialog lockDialog;
     private LinkList linkList;
@@ -566,10 +566,10 @@ public class MainActivity extends BrowserActivity {
                 HlsDownload.start(this, store, myId, m.url, headersFor(t, m), !t.incognito);
             }).setNegativeButton("Vazgeç", null).show();
     }
-    private boolean storageAllowed() {
+    boolean storageAllowed() {
         if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true;
         requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
-        toast("İzin verdikten sonra yeniden indir");
+        toast("İzin verdikten sonra yeniden dene");
         return false;
     }
 
@@ -786,7 +786,21 @@ public class MainActivity extends BrowserActivity {
         try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), REQ_IMAGE); }
         catch (ActivityNotFoundException e) { picking = false; toast("Resim seçici bulunamadı"); }
     }
+    /** Sistem dosya seçicisi; uygulama silinip yeniden kurulsa da eski yedek seçilebilir. */
+    void chooseBackup() {
+        Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if (Build.VERSION.SDK_INT >= 26) open.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+            Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FSparky%20browser"));
+        picking = true;
+        try { startActivityForResult(open, REQ_BACKUP); }
+        catch (ActivityNotFoundException e) { picking = false; toast("Dosya seçici bulunamadı"); }
+    }
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_BACKUP) {
+            picking = false;
+            if (res == RESULT_OK && data != null && data.getData() != null) links().restore(data.getData());
+            return;
+        }
         if (req == REQ_PLAYER) {
             picking = false;
             // Parolalı tarayıcıda oynatıcıdan ayrılındıysa yeniden kilitle.

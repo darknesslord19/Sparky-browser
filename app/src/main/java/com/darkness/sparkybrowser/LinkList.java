@@ -247,7 +247,16 @@ final class LinkList {
             else if (!sending) a.ask().setTitle(tv.name()).setMessage("Bu TV ile eşleşme kaldırılsın mı? Aktarmak için yeniden kod girmen gerekir.")
                 .setPositiveButton("Bağlantıyı kaldır", (d, w) -> { tv.forget(); render(); }).setNegativeButton("Kapat", null).show();
         });
-        body.addView(connection, a.margins(-1, -2, 0, 0, 0, 12));
+        body.addView(connection, a.margins(-1, -2, 0, 0, 0, 9));
+
+        LinearLayout copies = a.line();
+        TextView save = footButton("Yedekle", false, v -> askBackup());
+        TextView load = footButton("Geri yükle", false, v -> { if (sending) a.toast("Aktarma bitince yeniden dene"); else a.chooseBackup(); });
+        save.setAlpha(all.length() == 0 ? 0.35f : 1f); save.setEnabled(all.length() > 0);
+        copies.addView(save, BaseActivity.lp(0, a.dp(40), 1));
+        copies.addView(load, a.margins(0, a.dp(40), 9, 0, 0, 0));
+        ((LinearLayout.LayoutParams) load.getLayoutParams()).weight = 1;
+        body.addView(copies, a.margins(-1, -2, 0, 0, 0, 12));
 
         List<JSONObject> shownItems = visible();
         allButton.setVisibility(all.length() == 0 ? View.GONE : View.VISIBLE);
@@ -378,6 +387,89 @@ final class LinkList {
         if (o != null && !o.optString("category").equals(category)) {
             Store.set(o, "category", category); Store.set(o, "tv", false); save(all);
         }
+        render();
+        lookup();
+    }
+
+    // ---------- Yedekleme ----------
+    private void askBackup() {
+        a.ask().setTitle("Linkler yedeklensin mi?")
+            .setMessage(items().length() + " link ve kategorilerin \"İndirilenler/" + LinkBackup.FOLDER + "\" klasörüne kaydedilecek.\n\n"
+                + "Dosya şifresizdir: dosyalarına erişebilen linkleri görebilir. TMDB anahtarı ve TV eşleşmesi yedeğe girmez.")
+            .setPositiveButton("Yedekle", (d, w) -> backup()).setNegativeButton("Vazgeç", null).show();
+    }
+    private void backup() {
+        if (!a.storageAllowed()) return;
+        String text;
+        try { text = LinkBackup.build(items(), categories(), Integer.parseInt(a.store.text("film_" + a.myId, "0"))); }
+        catch (JSONException e) { a.toast("Yedek hazırlanamadı"); return; }
+        new Thread(() -> {
+            String name = null;
+            try { name = LinkBackup.write(a.getApplicationContext(), text); }
+            catch (IOException | RuntimeException e) { /* aşağıda bildirilir */ }
+            String made = name;
+            main.post(() -> {
+                if (a.isDestroyed()) return;
+                if (made == null) { a.toast("Yedek kaydedilemedi"); return; }
+                a.ask().setTitle("Yedek alındı").setMessage("İndirilenler/" + LinkBackup.FOLDER + "/" + made)
+                    .setPositiveButton("Tamam", null).show();
+            });
+        }).start();
+    }
+    /** Dosya seçicide seçilen yedek okunur ve nasıl yükleneceği sorulur. */
+    void restore(android.net.Uri file) {
+        new Thread(() -> {
+            LinkBackup.Content content = null;
+            String error = "Dosya okunamadı";
+            try { content = LinkBackup.read(a.getApplicationContext(), file); }
+            catch (IOException e) { error = e.getMessage(); }
+            catch (RuntimeException e) { /* hata iletisi hazır */ }
+            LinkBackup.Content got = content;
+            String message = error;
+            main.post(() -> {
+                if (a.isDestroyed()) return;
+                if (got == null) { a.toast(message); return; }
+                if (got.valid() == 0) { a.toast("Yedekte link bulunamadı"); return; }
+                if (items().length() == 0) { apply(got, false); return; }
+                a.ask().setTitle("Yedekte " + got.valid() + " link var")
+                    .setItems(new String[]{"Birleştir (listemdekiler kalır)", "Listemi yedekle değiştir"}, (d, which) -> {
+                        if (which == 0) apply(got, false);
+                        else a.ask().setTitle("Şimdiki liste silinsin mi?")
+                            .setMessage(items().length() + " link silinip yerine yedekteki liste gelecek.")
+                            .setPositiveButton("Değiştir", (x, y) -> apply(got, true)).setNegativeButton("Vazgeç", null).show();
+                    }).setNegativeButton("Vazgeç", null).show();
+            });
+        }).start();
+    }
+    private void apply(LinkBackup.Content content, boolean replace) {
+        if (sending) { a.toast("Aktarma bitince yeniden dene"); return; }
+        JSONArray old = replace ? new JSONArray() : items(), out = new JSONArray();
+        List<String> names = replace ? new ArrayList<>() : categories();
+        Set<String> urls = new HashSet<>(), ids = new HashSet<>();
+        for (int i = 0; i < old.length(); i++) {
+            urls.add(old.optJSONObject(i).optString("url"));
+            ids.add(old.optJSONObject(i).optString("id"));
+        }
+        for (String c : content.categories) Restore.category(names, c);
+        List<String> incoming = new ArrayList<>();
+        for (JSONObject o : content.links) incoming.add(o.optString("url"));
+        List<Integer> chosen = Restore.pick(incoming, urls, LIMIT - old.length());
+        if (chosen.isEmpty()) { a.toast(old.length() >= LIMIT ? "Liste dolu (" + LIMIT + " link)" : "Yedekteki linkler zaten listede"); return; }
+        int film = Math.max(content.film, replace ? 0 : Integer.parseInt(a.store.text("film_" + a.myId, "0")));
+        a.store.setText("film_" + a.myId, String.valueOf(film));
+        for (int i = 0; i < old.length(); i++) out.put(old.opt(i));
+        for (int n : chosen) {
+            JSONObject o = content.links.get(n);
+            String id = o.optString("id");
+            if (!id.matches("[a-zA-Z0-9_-]{1,40}") || !ids.add(id)) { id = Store.newId(); ids.add(id); Store.set(o, "id", id); }
+            Store.set(o, "category", Restore.category(names, o.optString("category")));
+            if (o.optString("name").isEmpty()) Store.set(o, "name", filmName(out));
+            out.put(o);
+        }
+        saveCategories(names);
+        save(out);
+        selected.clear(); filter = null; unreachable.clear();
+        a.toast(chosen.size() + " link geri yüklendi");
         render();
         lookup();
     }
