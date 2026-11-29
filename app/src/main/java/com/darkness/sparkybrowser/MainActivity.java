@@ -951,6 +951,9 @@ public class MainActivity extends BrowserActivity {
         toggle(s, "askdl", true, "İndirmeden önce sor", "Her indirmede onay iste");
         s = section(l, R.drawable.i_settings, "Diğerleri");
         s.addView(item(0, "Varsayılan tarayıcı yap", null, null, v -> makeDefault()));
+        s.addView(item(0, "Hakkında", "Sparky Browser • TMDB bildirimi", null, v ->
+            ask().setTitle("Hakkında").setMessage("Link listem'deki film ve dizi bilgileri ile afişler TMDB'den alınır.\n\n" + Titles.NOTICE)
+                .setPositiveButton("Tamam", null).show()));
         sheet("Ayarlar", null, l);
     }
 

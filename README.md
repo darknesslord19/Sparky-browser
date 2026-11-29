@@ -6,6 +6,8 @@ APK: Releases bölümünden indirilir. İmza için herkese açık AOSP test anah
 
 - Media Sniffer kartındaki bağlantı simgesi linki listeye ekler. Gizli sekmede kayıt yapılmaz.
 - Listeye menüde **Daha → Link listem** ile (ana ekranda doğrudan menüden) ulaşılır. Her tarayıcının listesi ayrıdır.
-- Seçilen linkler aynı Wi‑Fi'deki Sparky TV'ye aktarılır (6 haneli kodla bir kez eşleşme). Yalnızca ad, link, tür ve kategori gönderilir.
+- Seçilen linkler aynı Wi‑Fi'deki Sparky TV'ye aktarılır (6 haneli kodla bir kez eşleşme). Yalnızca ad, link, tür, kategori ve varsa afiş bilgisi gönderilir.
 - Eşleştikten sonra Link listem ekranındaki **Kumanda** düğmesi Sparky TV'yi yönetir.
+- **TMDB afişleri:** Link listem'deki **TMDB ayarla** ile kendi anahtarını girersen film/dizi afişleri aranır; afiş, yıl, puan ve özet de TV'ye aktarılır. Aranan adlar TMDB'ye gönderilir.
+- This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Testler: `sh test/run.sh`

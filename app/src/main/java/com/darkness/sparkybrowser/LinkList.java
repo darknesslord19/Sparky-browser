@@ -24,8 +24,8 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
- * "Link listem": kaydedilen yayın linkleri, kategorileri ve Sparky TV'ye aktarma.
- * Her tarayıcının listesi ayrıdır. TV'ye yalnızca ad, link, tür ve kategori gönderilir.
+ * "Link listem": kaydedilen yayın linkleri, kategorileri, TMDB afişleri ve Sparky TV'ye aktarma.
+ * Her tarayıcının listesi ayrıdır. TV'ye yalnızca ad, link, tür, kategori ve varsa afiş bilgisi gönderilir.
  */
 final class LinkList {
     private static final String[] TYPES = {"auto", "single", "list"};
@@ -35,6 +35,12 @@ final class LinkList {
     private final MainActivity a;
     private final Tv tv;
     private final TvRemote remote;
+    private final Tmdb tmdb;
+    private final ExecutorService posters = Executors.newSingleThreadExecutor();
+    /** Bu oturumda sırada olan ve ulaşılamadığı için sonraya bırakılan aramalar. */
+    private final Set<String> searching = new HashSet<>(), unreachable = new HashSet<>();
+    private boolean badKey;
+    private TextView tmdbButton;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private final Set<String> selected = new HashSet<>();
@@ -47,8 +53,8 @@ final class LinkList {
     private LinearLayout body;
     private TextView countText, allButton, sendButton;
 
-    LinkList(MainActivity activity) { a = activity; tv = new Tv(activity); remote = new TvRemote(activity, tv); }
-    void close() { tv.stopSearch(); background.shutdown(); remote.close(); }
+    LinkList(MainActivity activity) { a = activity; tv = new Tv(activity); remote = new TvRemote(activity, tv); tmdb = new Tmdb(activity); }
+    void close() { tv.stopSearch(); background.shutdown(); posters.shutdownNow(); remote.close(); }
 
     // ---------- Depolama ----------
     private JSONArray items() { return a.store.list("links_" + a.myId); }
@@ -83,6 +89,7 @@ final class LinkList {
             "category", category, "format", format, "time", System.currentTimeMillis(), "tv", false));
         for (int i = 0; i < all.length(); i++) out.put(all.opt(i));
         save(out);
+        lookup();
         return true;
     }
 
@@ -134,13 +141,19 @@ final class LinkList {
     // ---------- Liste ekranı ----------
     void show() {
         selected.clear(); filter = null;
+        unreachable.clear();
         LinearLayout head = a.column();
         LinearLayout top = a.line(); top.setPadding(a.dp(8), a.dp(14), a.dp(12), a.dp(12));
         top.addView(a.iconButton(R.drawable.i_back, "Geri", v -> { a.closeSheets(); a.showMenu(true); }), BaseActivity.lp(a.dp(44), a.dp(44), 0));
         LinearLayout names = a.column(); names.setPadding(a.dp(6), 0, 0, 0);
-        names.addView(a.bold("Link listem", 22));
+        TextView heading = a.bold("Link listem", 20); heading.setSingleLine(true); heading.setEllipsize(TextUtils.TruncateAt.END);
+        names.addView(heading);
         countText = a.label("", 13, a.th.dim); names.addView(countText);
         top.addView(names, BaseActivity.lp(0, -2, 1));
+        tmdbButton = a.pill("", 0, a.th.text, v -> keySheet());
+        tmdbButton.setBackground(outline(a.dp(18))); tmdbButton.setTextSize(12); tmdbButton.setSingleLine(true);
+        tmdbButton.setPadding(a.dp(11), a.dp(7), a.dp(11), a.dp(7)); tmdbButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        top.addView(tmdbButton);
         allButton = a.bold("Tümü", 15); allButton.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10));
         allButton.setOnClickListener(v -> {
             List<JSONObject> part = visible();
@@ -166,6 +179,7 @@ final class LinkList {
 
         screen = a.panel(head, body, foot, (int) (a.getResources().getDisplayMetrics().heightPixels * 0.9f));
         render();
+        lookup();
     }
     private GradientDrawable outline(int radius) {
         GradientDrawable g = a.round(Color.TRANSPARENT, radius); g.setStroke(a.dp(1), a.th.dim); return g;
@@ -210,6 +224,7 @@ final class LinkList {
 
         body.removeAllViews();
         countText.setText(all.length() + " link");
+        tmdbButton.setText(tmdb.ready() && !badKey ? "TMDB ✓" : "TMDB ayarla");
 
         LinearLayout connection = a.line();
         connection.setBackground(a.round(a.th.card, a.dp(14))); connection.setPadding(a.dp(13), a.dp(12), a.dp(13), a.dp(12));
@@ -281,30 +296,57 @@ final class LinkList {
         box.setChecked(selected.contains(id));
         box.setOnCheckedChangeListener((v, on) -> { if (on) selected.add(id); else selected.remove(id); render(); });
         card.addView(box, BaseActivity.lp(-2, -2, 0));
-        LinearLayout mid = a.column(); mid.setPadding(a.dp(4), a.dp(5), a.dp(4), 0);
+        JSONObject art = artOf(o);
+        String shownName = art == null ? o.optString("name") : art.optString("title");
+        FrameLayout poster = new FrameLayout(a);
+        poster.setBackground(a.round(a.th.line, a.dp(9))); poster.setClipToOutline(true);
+        TextView letters = a.bold(LinkBook.cut(shownName, 2).toUpperCase(new Locale("tr")), 18); letters.setGravity(Gravity.CENTER);
+        poster.addView(letters, new FrameLayout.LayoutParams(-1, -1));
+        ImageView picture = new ImageView(a); picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        picture.setContentDescription(shownName + " afişi");
+        poster.addView(picture, new FrameLayout.LayoutParams(-1, -1));
+        if (art != null) Tmdb.show(art.optString("poster"), picture, () -> letters.setVisibility(View.INVISIBLE));
+        if (wantsArt(o) && tmdb.ready()) poster.setOnClickListener(v -> pickPoster(id));
+        card.addView(poster, a.margins(a.dp(58), a.dp(87), 2, 6, 4, 0));
+
+        LinearLayout mid = a.column(); mid.setPadding(a.dp(6), a.dp(5), a.dp(4), 0);
         LinearLayout title = a.line();
-        TextView name = a.oneLine(o.optString("name"), 16, a.th.text); name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        TextView name = a.oneLine(shownName, 16, a.th.text); name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         // Uzun adda kalem simgesi görünür kalsın.
-        name.setMaxWidth(a.getResources().getDisplayMetrics().widthPixels - a.dp(130));
+        name.setMaxWidth(a.getResources().getDisplayMetrics().widthPixels - a.dp(194));
         title.addView(name, BaseActivity.lp(-2, -2, 0));
         title.addView(a.icon(R.drawable.i_edit, a.th.dim), a.margins(a.dp(15), a.dp(15), 6, 0, 0, 0));
         title.setOnClickListener(v -> edit(o));
         mid.addView(title);
-        mid.addView(a.oneLine(url, 13, a.th.dim));
-        LinearLayout info = a.line(); info.setPadding(0, a.dp(6), 0, 0);
+        if (art != null) {
+            mid.addView(a.oneLine(Tmdb.summary(art), 13, a.th.text));
+            mid.addView(a.oneLine("Kayıtlı ad: " + o.optString("name"), 12, a.th.dim));
+        } else {
+            mid.addView(a.oneLine(url, 13, a.th.dim));
+            String state = posterState(o);
+            if (state != null) mid.addView(a.oneLine(state, 12, a.th.dim));
+        }
+        LinearLayout chosen = a.line(); chosen.setPadding(0, a.dp(6), 0, 0);
         TextView pick = tag((category.isEmpty() ? "Kategori seç" : category) + " ▾", true);
-        pick.setMaxWidth(a.dp(120));
-        pick.setOnClickListener(v -> pickCategory(category, chosen -> setCategory(id, chosen), this::render));
-        info.addView(pick, a.margins(-2, -2, 0, 0, 6, 0));
+        pick.setMaxWidth(a.dp(120)); pick.setPadding(a.dp(9), a.dp(5), a.dp(9), a.dp(5));
+        pick.setOnClickListener(v -> pickCategory(category, value -> setCategory(id, value), this::render));
+        chosen.addView(pick, a.margins(-2, -2, 0, 0, 6, 0));
+        if (wantsArt(o) && tmdb.ready()) {
+            TextView change = tag("Afiş seç", false); change.setPadding(a.dp(9), a.dp(5), a.dp(9), a.dp(5));
+            change.setOnClickListener(v -> pickPoster(id));
+            chosen.addView(change);
+        }
+        mid.addView(chosen);
+        LinearLayout info = a.line(); info.setPadding(0, a.dp(6), 0, 0);
         String format = o.optString("type").equals("list") ? "LİSTE" : o.optString("format", "LINK").equals("LINK") ? "LİNK" : o.optString("format");
         info.addView(tag(format, false), a.margins(-2, -2, 0, 0, 6, 0));
         long time = o.optLong("time");
-        info.addView(a.oneLine((System.currentTimeMillis() - time < 60000 ? "şimdi"
-            : String.valueOf(DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)))
-            + (o.optBoolean("tv") ? " • ✓ TV'de" : ""), 12, a.th.dim), BaseActivity.lp(0, -2, 1));
+        info.addView(a.oneLine((o.optBoolean("tv") ? "✓ TV'de • " : "") + (System.currentTimeMillis() - time < 60000 ? "şimdi"
+            : String.valueOf(DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS))),
+            12, a.th.dim), BaseActivity.lp(0, -2, 1));
         mid.addView(info);
         LinearLayout actions = a.line(); actions.setGravity(Gravity.END);
-        actions.addView(a.iconButton(R.drawable.i_play, "Oynat", v -> play(o)), BaseActivity.lp(a.dp(44), a.dp(44), 0));
+        actions.addView(a.iconButton(R.drawable.i_play, "Oynat", v -> play(o)), BaseActivity.lp(a.dp(42), a.dp(44), 0));
         actions.addView(a.iconButton(R.drawable.i_copy, "Kopyala", v -> a.copy(url)), BaseActivity.lp(a.dp(44), a.dp(44), 0));
         actions.addView(a.iconButton(R.drawable.i_edit, "Düzenle", v -> edit(o)), BaseActivity.lp(a.dp(44), a.dp(44), 0));
         actions.addView(a.iconButton(R.drawable.i_trash, "Sil", v -> { delete(Collections.singleton(id)); render(); }), BaseActivity.lp(a.dp(44), a.dp(44), 0));
@@ -337,6 +379,7 @@ final class LinkList {
             Store.set(o, "category", category); Store.set(o, "tv", false); save(all);
         }
         render();
+        lookup();
     }
 
     // ---------- Pencere parçaları ----------
@@ -436,6 +479,8 @@ final class LinkList {
                     boolean newLink = !o.optString("url").equals(link);
                     if (newLink || !o.optString("name").equals(title) || !o.optString("type").equals(type[0])
                             || !o.optString("category").equals(category[0])) Store.set(o, "tv", false);
+                    // Ad değişince afiş yeni ada göre yeniden aranır.
+                    if (!o.optString("name").equals(title)) { o.remove("art"); o.remove("artFor"); o.remove("artOff"); }
                     Store.set(o, "name", title); Store.set(o, "url", link); Store.set(o, "type", type[0]); Store.set(o, "category", category[0]);
                     if (newLink) Store.set(o, "format", LinkBook.format(link));
                     save(all);
@@ -445,6 +490,7 @@ final class LinkList {
             filter = null;
             a.toast(old == null ? "Listeye eklendi" : "Kaydedildi");
             render();
+            lookup();
         }));
         d[0] = a.panel(titleRow(old == null ? "Link ekle" : "Linki düzenle"), form, null, -2);
     }
@@ -567,6 +613,212 @@ final class LinkList {
         return i;
     }
 
+    // ---------- TMDB afişleri ----------
+    /** Canlı yayın kategorilerinde ve kanal listelerinde afiş kullanılmaz. */
+    private static boolean wantsArt(JSONObject o) {
+        String category = o.optString("category");
+        return !o.optString("type").equals("list") && !LinkBook.same(category, "Spor") && !LinkBook.same(category, "Haber")
+            && !LinkBook.same(category, "Kamera");
+    }
+    private static JSONObject artOf(JSONObject o) { return wantsArt(o) ? o.optJSONObject("art") : null; }
+    private String posterState(JSONObject o) {
+        if (!wantsArt(o)) return null;
+        if (!tmdb.ready()) return "Afiş için TMDB anahtarı gerekli";
+        if (badKey) return "TMDB anahtarı geçersiz";
+        if (o.optBoolean("artOff")) return "Afiş kullanılmıyor";
+        if (unreachable.contains(searchId(o))) return "TMDB'ye ulaşılamadı";
+        if (searching.contains(searchId(o))) return "Afiş aranıyor…";
+        return "Afiş bulunamadı";
+    }
+    private static String searchId(JSONObject o) { return o.optString("id") + "\n" + o.optString("name"); }
+    /** Henüz aranmamış kayıtların afişini sırayla arar. */
+    private void lookup() {
+        if (!tmdb.ready() || badKey || posters.isShutdown()) return;
+        JSONArray all = items();
+        boolean queued = false;
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject o = all.optJSONObject(i);
+            String id = o.optString("id"), name = o.optString("name"), search = searchId(o);
+            if (!wantsArt(o) || o.has("art") || o.optBoolean("artOff") || name.equals(o.optString("artFor"))
+                    || searching.contains(search) || unreachable.contains(search)) continue;
+            Titles.Query query = Titles.clean(name);
+            if (query.text.isEmpty()) continue;
+            searching.add(search);
+            queued = true;
+            String key = tmdb.key();
+            posters.execute(() -> {
+                JSONObject match = null;
+                Tmdb.Problem failure = null;
+                try { match = Tmdb.best(query, tmdb.search(query.text)); }
+                catch (Tmdb.Problem e) { failure = e; }
+                catch (IOException e) { failure = new Tmdb.Problem("TMDB'ye ulaşılamadı", false); }
+                JSONObject found = match;
+                Tmdb.Problem problem = failure;
+                main.post(() -> {
+                    searching.remove(search);
+                    if (a.isDestroyed() || !key.equals(tmdb.key())) return;
+                    if (problem != null) {
+                        unreachable.add(search);
+                        if (problem.badKey && !badKey) { badKey = true; a.toast(problem.getMessage()); }
+                    } else searched(id, name, found);
+                    render();
+                });
+            });
+        }
+        if (queued) render();
+    }
+    private void searched(String id, String name, JSONObject match) {
+        JSONArray all = items();
+        JSONObject o = find(all, "id", id);
+        // Arama sürerken ad değiştiyse veya elle seçim yapıldıysa sonuç kullanılmaz.
+        if (o == null || !o.optString("name").equals(name) || o.has("art") || o.optBoolean("artOff")) return;
+        Store.set(o, "artFor", name);
+        if (match != null && !match.optString("poster").isEmpty()) { Store.set(o, "art", match); Store.set(o, "tv", false); }
+        save(all);
+    }
+    private void choosePoster(String id, JSONObject art) {
+        JSONArray all = items();
+        JSONObject o = find(all, "id", id);
+        if (o == null) return;
+        if (art == null) { o.remove("art"); Store.set(o, "artOff", true); }
+        else { Store.set(o, "art", art); o.remove("artOff"); }
+        Store.set(o, "artFor", o.optString("name")); Store.set(o, "tv", false);
+        save(all);
+        render();
+    }
+    private void pickPoster(String id) {
+        JSONObject o = find(items(), "id", id);
+        if (o == null || posters.isShutdown()) return;
+        Dialog[] d = new Dialog[1];
+        ImageView close = a.iconButton(R.drawable.i_close, "Kapat", v -> d[0].dismiss());
+        close.setLayoutParams(BaseActivity.lp(a.dp(44), a.dp(44), 0));
+        LinearLayout head = a.column();
+        head.addView(titleRow("Afiş seç", close));
+        LinearLayout bar = a.line(); bar.setPadding(a.dp(16), 0, a.dp(16), a.dp(6));
+        EditText input = a.field("Film veya dizi adı", Titles.clean(o.optString("name")).text, BaseActivity.PLAIN);
+        limit(input, 80); input.setSingleLine(true); input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        bar.addView(input, BaseActivity.lp(0, -2, 1));
+        TextView go = footButton("Ara", true, null); go.setPadding(a.dp(18), 0, a.dp(18), 0);
+        bar.addView(go, a.margins(-2, a.dp(48), 8, 0, 0, 0));
+        head.addView(bar);
+        LinearLayout list = a.column(); list.setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(8));
+        LinearLayout foot = a.line(); foot.setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(14));
+        foot.addView(footButton("Afiş kullanma", false, v -> { choosePoster(id, null); d[0].dismiss(); }), BaseActivity.lp(0, a.dp(48), 1));
+
+        int[] latest = {0};
+        Runnable run = () -> {
+            String text = input.getText().toString().trim();
+            list.removeAllViews();
+            if (text.isEmpty()) { list.addView(note("Aranacak adı yaz")); return; }
+            list.addView(note("Aranıyor…"));
+            int ticket = ++latest[0];
+            // Elle arama, sıradaki otomatik aramaları beklemez.
+            background.execute(() -> {
+                List<JSONObject> results = null;
+                String error = null;
+                try { results = tmdb.search(text); }
+                catch (Tmdb.Problem e) { error = e.getMessage(); }
+                catch (IOException e) { error = "TMDB'ye ulaşılamadı"; }
+                List<JSONObject> got = results;
+                String message = error;
+                main.post(() -> {
+                    if (a.isDestroyed() || ticket != latest[0] || !d[0].isShowing()) return;
+                    list.removeAllViews();
+                    if (message != null) { list.addView(note(message)); return; }
+                    if (got.isEmpty()) { list.addView(note("Sonuç bulunamadı. Adı kısaltıp yeniden dene.")); return; }
+                    for (JSONObject art : got) list.addView(result(art, v -> { choosePoster(id, art); d[0].dismiss(); }),
+                        a.margins(-1, -2, 0, 0, 0, 9));
+                });
+            });
+        };
+        go.setOnClickListener(v -> run.run());
+        input.setOnEditorActionListener((v, action, event) -> { run.run(); return true; });
+        d[0] = a.panel(head, list, foot, (int) (a.getResources().getDisplayMetrics().heightPixels * 0.85f));
+        // Aktarma sürerken arka plan sırası doludur; bu durumda kullanıcı bilgilendirilir.
+        if (sending) list.addView(note("Aktarma bitince Ara'ya bas."));
+        else run.run();
+    }
+    private TextView note(String text) {
+        TextView t = a.label(text, 14, a.th.dim); t.setGravity(Gravity.CENTER); t.setPadding(a.dp(10), a.dp(30), a.dp(10), a.dp(30));
+        return t;
+    }
+    private View result(JSONObject art, View.OnClickListener click) {
+        LinearLayout row = a.line(); row.setBackground(a.round(a.th.card, a.dp(16))); row.setPadding(a.dp(9), a.dp(9), a.dp(9), a.dp(9));
+        FrameLayout poster = new FrameLayout(a); poster.setBackground(a.round(a.th.line, a.dp(8))); poster.setClipToOutline(true);
+        ImageView picture = new ImageView(a); picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.addView(picture, new FrameLayout.LayoutParams(-1, -1));
+        Tmdb.show(art.optString("poster"), picture, () -> {});
+        row.addView(poster, a.margins(a.dp(56), a.dp(84), 0, 0, 11, 0));
+        LinearLayout text = a.column();
+        TextView title = a.bold(art.optString("title"), 15); title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(title);
+        text.addView(a.label(Tmdb.summary(art), 13, a.th.dim));
+        if (art.optString("poster").isEmpty()) text.addView(a.label("Afişi yok", 12, a.th.dim));
+        row.addView(text, BaseActivity.lp(0, -2, 1));
+        row.setOnClickListener(click);
+        return row;
+    }
+    private void keySheet() {
+        if (posters.isShutdown()) return;
+        LinearLayout form = a.column(); form.setPadding(a.dp(18), 0, a.dp(18), a.dp(8));
+        form.addView(a.label("themoviedb.org hesabında Ayarlar → API bölümünden aldığın anahtarı yapıştır. "
+            + "Anahtar yalnızca bu telefonda kalır; aradığın film ve dizi adları TMDB'ye gönderilir.", 14, a.th.dim));
+        EditText key = a.field(tmdb.ready() ? "Kayıtlı anahtar var; değiştirmek için yenisini yapıştır" : "API anahtarı veya okuma erişim jetonu", "",
+            BaseActivity.PLAIN | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        limit(key, 2000); key.setSingleLine(true);
+        form.addView(key);
+        TextView error = a.label("", 13, a.th.dark ? 0xFFFCA5A5 : 0xFFB91C1C);
+        error.setVisibility(View.GONE);
+        form.addView(error);
+        Dialog[] d = new Dialog[1];
+        TextView[] ok = new TextView[1];
+        form.addView(buttonRow("Kapat", v -> d[0].dismiss(), "Kaydet ve afişleri bul", ok, v -> {
+            // Kopyalarken araya giren boşluklar atılır.
+            String value = key.getText().toString().replaceAll("\\s", "");
+            if (value.isEmpty() && tmdb.ready()) value = tmdb.key();
+            if (!Tmdb.looksValid(value)) {
+                error.setText("Bu bir TMDB anahtarına benzemiyor. 32 haneli API anahtarını ya da uzun okuma erişim jetonunu yapıştır.");
+                error.setVisibility(View.VISIBLE); return;
+            }
+            if (sending) { error.setText("Aktarma bitince yeniden dene"); error.setVisibility(View.VISIBLE); return; }
+            String entered = value;
+            ok[0].setEnabled(false); ok[0].setText("Denetleniyor…"); error.setVisibility(View.GONE);
+            background.execute(() -> {
+                String failure = null;
+                try { Tmdb.check(entered); }
+                catch (IOException e) { failure = e.getMessage(); }
+                String message = failure;
+                main.post(() -> {
+                    if (a.isDestroyed() || !d[0].isShowing()) return;
+                    if (message != null) {
+                        ok[0].setEnabled(true); ok[0].setText("Kaydet ve afişleri bul");
+                        error.setText(message); error.setVisibility(View.VISIBLE); return;
+                    }
+                    tmdb.setKey(entered);
+                    badKey = false; unreachable.clear();
+                    forgetMisses();
+                    d[0].dismiss();
+                    a.toast("TMDB anahtarı kaydedildi");
+                    render();
+                    lookup();
+                });
+            });
+        }));
+        if (tmdb.ready()) {
+            TextView remove = a.pill("Anahtarı sil", 0, a.th.text, v -> { tmdb.setKey(""); badKey = false; d[0].dismiss(); render(); });
+            form.addView(remove);
+        }
+        TextView notice = a.label(Titles.NOTICE, 12, a.th.dim); notice.setPadding(0, a.dp(8), 0, a.dp(6));
+        form.addView(notice);
+        d[0] = a.panel(titleRow("TMDB afişleri"), form, null, -2);
+    }
+    /** "Afişleri bul" daha önce bulunamayanları da yeniden dener. */
+    private void forgetMisses() {
+        JSONArray all = items();
+        for (int i = 0; i < all.length(); i++) if (!all.optJSONObject(i).has("art")) all.optJSONObject(i).remove("artFor");
+        save(all);
+    }
+
     // ---------- TV ile eşleşme ----------
     private void pairing() {
         LinearLayout form = a.column(); form.setPadding(a.dp(18), 0, a.dp(18), a.dp(8));
@@ -659,9 +911,13 @@ final class LinkList {
                 String step = (i + 1) + "/" + chosen.size();
                 main.post(() -> { progress = step; render(); });
                 try {
-                    // Yalnızca ad, link, tür ve kategori gönderilir.
-                    JSONObject one = new JSONObject().put("id", o.optString("id")).put("name", o.optString("name"))
+                    // Yalnızca ad, link, tür, kategori ve varsa afiş bilgisi gönderilir.
+                    JSONObject art = artOf(o);
+                    JSONObject one = new JSONObject().put("id", o.optString("id")).put("name", art == null ? o.optString("name") : art.optString("title"))
                         .put("url", o.optString("url")).put("type", o.optString("type", "auto")).put("category", o.optString("category"));
+                    if (art != null) one.put("art", new JSONObject().put("poster", art.optString("poster")).put("backdrop", art.optString("backdrop"))
+                        .put("year", art.optString("year")).put("score", art.optString("score")).put("kind", art.optString("kind"))
+                        .put("overview", art.optString("overview")));
                     JSONObject result = new JSONObject(tv.request("/add", new JSONObject().put("sources", new JSONArray().put(one)).toString(), 90000))
                         .getJSONArray("results").getJSONObject(0);
                     if (result.optBoolean("ok")) { done++; main.post(() -> sent(o)); }
@@ -690,7 +946,8 @@ final class LinkList {
         selected.remove(was.optString("id"));
         // Aktarım sürerken değiştirildiyse "TV'de" işareti konmaz.
         if (o != null && TextUtils.equals(o.optString("url"), was.optString("url")) && TextUtils.equals(o.optString("name"), was.optString("name"))
-                && TextUtils.equals(o.optString("category"), was.optString("category")) && TextUtils.equals(o.optString("type"), was.optString("type"))) {
+                && TextUtils.equals(o.optString("category"), was.optString("category")) && TextUtils.equals(o.optString("type"), was.optString("type"))
+                && TextUtils.equals(String.valueOf(artOf(o)), String.valueOf(artOf(was)))) {
             Store.set(o, "tv", true); save(all);
         }
         render();
