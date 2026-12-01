@@ -256,6 +256,17 @@ final class PlayerScreen {
         view.setPlayer(player);
         view.setResizeMode(RESIZE_MODES[Math.min(library.number("resize"), 2)]);
     }
+    /** Hatanın sebebini ayırt etmeye yarayan ek bilgi: sunucu kodu veya bağlantı hatası türü. Adres ve başlık içermez. */
+    private static String detail(PlaybackException e) {
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                return "\nSunucu yanıtı: " + ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c).responseCode;
+            if (c instanceof javax.net.ssl.SSLException) return "\nGüvenli bağlantı kurulamadı (TV'nin sertifika/saat ayarı?)";
+            if (c instanceof java.net.UnknownHostException) return "\nSunucu adı çözülemedi (DNS/ağ)";
+            if (c instanceof java.net.SocketTimeoutException) return "\nSunucu zaman aşımına uğradı";
+        }
+        return "";
+    }
     private void failed(PlaybackException e) {
         spinner.setVisibility(View.GONE);
         // Yeniden deneme filmi başa sarmasın.
@@ -269,7 +280,8 @@ final class PlayerScreen {
         if (retries++ < 2 && e.errorCode >= 2000 && e.errorCode < 3000) { handler.postDelayed(retry, 2500); return; }
         closePanel();
         showInfo(false);
-        problemText.setText("Bu yayın açılamadı.\n" + current().name + "\n(" + e.getErrorCodeName() + ")\n▲▼ ile başka kanala geçebilirsin.");
+        problemText.setText("Bu yayın açılamadı.\n" + current().name + "\n(" + e.getErrorCodeName() + ")" + detail(e)
+            + "\n▲▼ ile başka kanala geçebilirsin.");
         problem.setVisibility(View.VISIBLE);
         retryButton.requestFocus();
     }
